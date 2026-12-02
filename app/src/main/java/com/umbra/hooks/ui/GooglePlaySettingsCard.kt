@@ -55,8 +55,11 @@ internal fun GooglePlaySettingsContent(scope: ScopeStatus) {
                     prefs.edit().putBoolean(Billing.ENABLED, it).apply()
                 }, enabled = serviceActive)
             }
-            if (!serviceActive) Text(stringResource(scope.description(R.string.billing_summary)),
-                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (!serviceActive) {
+                val description = scope.description(R.string.billing_summary)
+                Text(stringResource(description), style = MaterialTheme.typography.bodySmall,
+                    color = scopeDescriptionColor(description))
+            }
             Text(stringResource(R.string.billing_accounts), style = MaterialTheme.typography.labelLarge)
             if (serviceActive && !enabled) Text(stringResource(R.string.billing_enable_to_choose),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

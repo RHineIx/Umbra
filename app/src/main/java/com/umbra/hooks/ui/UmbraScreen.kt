@@ -429,7 +429,7 @@ private fun ExpandableHookCard(
                     Text(stringResource(title), style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold)
                     Text(stringResource(description), style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant)
+                        color = scopeDescriptionColor(description))
                 }
                 Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null,
                     modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rotation },
@@ -461,8 +461,9 @@ private fun OtherHookRow(hook: HookItem, scope: ScopeStatus) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(hook.titleResId), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
-            Text(stringResource(scope.description(hook.descriptionResId)), style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant)
+            val description = scope.description(hook.descriptionResId)
+            Text(stringResource(description), style = MaterialTheme.typography.bodySmall,
+                color = scopeDescriptionColor(description))
         }
     }
 }
