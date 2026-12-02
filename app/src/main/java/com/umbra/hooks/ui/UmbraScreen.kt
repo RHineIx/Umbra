@@ -101,6 +101,17 @@ fun UmbraScreen(
     var initialSpacebarIcon by rememberSaveable { mutableIntStateOf(SpacebarIcon.GOOGLE.id) }
     var initialSpacebarCustomImage by rememberSaveable { mutableStateOf<String?>(null) }
     var initialSpacebarCustomTint by rememberSaveable { mutableStateOf(false) }
+    val gboardScope = state.scopeStatus(ScopePackages.GBOARD)
+    val playScope = state.scopeStatus(ScopePackages.GOOGLE_PLAY)
+    val gboardEnabled = gboardScope == ScopeStatus.SCOPED
+    // Keep drafts and the document picker alive during a transient resume check.
+    // Close editors only when the refreshed scope is known to be unavailable.
+    LaunchedEffect(gboardScope) {
+        if (!gboardEnabled && gboardScope != ScopeStatus.CHECKING) {
+            editing = false
+            editingSpacebar = false
+        }
+    }
     val expansion = remember { Animatable(if (expanded) 1f else 0f) }
     LaunchedEffect(expanded) {
         val target = if (expanded) 1f else 0f
@@ -117,6 +128,7 @@ fun UmbraScreen(
                 initialSpacebarCustomImage, initialSpacebarCustomTint),
             onDismiss = { editingSpacebar = false },
             onSave = { if (saveSpacebarSettings(it)) editingSpacebar = false },
+            canSave = gboardEnabled,
         )
         return
     }
@@ -162,13 +174,13 @@ fun UmbraScreen(
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(
                 title = R.string.title_gboard,
-                description = R.string.gboard_card_description,
+                description = gboardScope.description(R.string.gboard_card_description),
                 expanded = gboardExpanded,
                 onToggle = { gboardExpanded = !gboardExpanded },
                 tag = "gboard",
             ) {
                 GboardActionRow(R.drawable.ic_clipboard, R.string.gboard_clipboard_title,
-                    R.string.desc_gboard_features) {
+                    R.string.desc_gboard_features, gboardEnabled) {
                     readClipboardSettings()?.let { (limit, days) ->
                         initialLimit = limit
                         initialDays = days
@@ -176,7 +188,7 @@ fun UmbraScreen(
                     }
                 }
                 GboardActionRow(R.drawable.ic_spacebar, R.string.spacebar_icon_title,
-                    R.string.gboard_spacebar_summary) {
+                    R.string.gboard_spacebar_summary, gboardEnabled) {
                     readSpacebarSettings()?.let { settings ->
                         initialSpacebarEnabled = settings.enabled
                         initialSpacebarIcon = settings.icon.id
@@ -189,12 +201,12 @@ fun UmbraScreen(
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(
                 title = R.string.billing_title,
-                description = R.string.billing_summary,
+                description = playScope.description(R.string.billing_summary),
                 expanded = playExpanded,
                 onToggle = { playExpanded = !playExpanded },
                 tag = "google_play",
             ) {
-                GooglePlaySettingsContent(state.isServiceActive)
+                GooglePlaySettingsContent(playScope)
             }
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(
@@ -209,13 +221,13 @@ fun UmbraScreen(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    otherHooks.forEach { hook -> OtherHookRow(hook) }
+                    otherHooks.forEach { hook -> OtherHookRow(hook, state.scopeStatus(hook.packageName)) }
                 }
             }
         }
     }
     if (editing) {
-        ClipboardSettingsSheet(initialLimit, initialDays, { editing = false }) { limit, days ->
+        ClipboardSettingsSheet(initialLimit, initialDays, { editing = false }, canSave = gboardEnabled) { limit, days ->
             if (saveClipboardSettings(limit, days)) editing = false
         }
     }
@@ -439,7 +451,7 @@ private fun ExpandableHookCard(
 }
 
 @Composable
-private fun OtherHookRow(hook: HookItem) {
+private fun OtherHookRow(hook: HookItem, scope: ScopeStatus) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -449,17 +461,17 @@ private fun OtherHookRow(hook: HookItem) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(hook.titleResId), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
-            Text(stringResource(hook.descriptionResId), style = MaterialTheme.typography.bodySmall,
+            Text(stringResource(scope.description(hook.descriptionResId)), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun GboardActionRow(icon: Int, title: Int, description: Int, onClick: () -> Unit) {
+private fun GboardActionRow(icon: Int, title: Int, description: Int, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
+        Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .45f).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.primary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -474,7 +486,7 @@ private fun GboardActionRow(icon: Int, title: Int, description: Int, onClick: ()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ClipboardSettingsSheet(initialLimit: Int, initialDays: Int, onDismiss: () -> Unit, onSave: (Int, Int) -> Unit) {
+internal fun ClipboardSettingsSheet(initialLimit: Int, initialDays: Int, onDismiss: () -> Unit, canSave: Boolean, onSave: (Int, Int) -> Unit) {
     var limit by rememberSaveable { mutableStateOf(initialLimit.toString()) }
     var days by rememberSaveable { mutableStateOf(initialDays.toString()) }
     var submitted by rememberSaveable { mutableStateOf(false) }
@@ -485,7 +497,7 @@ internal fun ClipboardSettingsSheet(initialLimit: Int, initialDays: Int, onDismi
         submitted = true
         val parsedLimit = limit.toIntOrNull()
         val parsedDays = days.toIntOrNull()
-        if (parsedLimit != null && parsedLimit in 1..1000 && parsedDays != null && parsedDays in 1..3650) {
+        if (canSave && parsedLimit != null && parsedLimit in 1..1000 && parsedDays != null && parsedDays in 1..3650) {
             focusManager.clearFocus()
             onSave(parsedLimit, parsedDays)
         }
@@ -498,6 +510,7 @@ internal fun ClipboardSettingsSheet(initialLimit: Int, initialDays: Int, onDismi
         title = stringResource(R.string.gboard_clipboard_title),
         onDismiss = onDismiss,
         onSave = { save() },
+        saveEnabled = canSave,
     ) {
         val sheetFocusManager = LocalFocusManager.current
         Text(stringResource(R.string.gboard_settings_description), style = MaterialTheme.typography.bodyMedium,

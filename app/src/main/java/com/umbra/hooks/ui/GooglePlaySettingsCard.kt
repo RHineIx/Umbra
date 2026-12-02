@@ -21,7 +21,8 @@ import com.umbra.hooks.R
 import com.umbra.hooks.billing.BillingAccountProvider as Billing
 
 @Composable
-internal fun GooglePlaySettingsContent(serviceActive: Boolean) {
+internal fun GooglePlaySettingsContent(scope: ScopeStatus) {
+    val serviceActive = scope == ScopeStatus.SCOPED
     val context = LocalContext.current
     val prefs = remember(context) { Billing.prefs(context) }
     var revision by remember { mutableIntStateOf(0) }
@@ -52,12 +53,12 @@ internal fun GooglePlaySettingsContent(serviceActive: Boolean) {
                     style = MaterialTheme.typography.titleMedium)
                 Switch(checked = enabled, onCheckedChange = {
                     prefs.edit().putBoolean(Billing.ENABLED, it).apply()
-                }, enabled = serviceActive || enabled)
+                }, enabled = serviceActive)
             }
-            if (!serviceActive) Text(stringResource(R.string.billing_service_off),
-                style = MaterialTheme.typography.bodySmall, color = colors.error)
+            if (!serviceActive) Text(stringResource(scope.description(R.string.billing_summary)),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Text(stringResource(R.string.billing_accounts), style = MaterialTheme.typography.labelLarge)
-            if (!enabled) Text(stringResource(R.string.billing_enable_to_choose),
+            if (serviceActive && !enabled) Text(stringResource(R.string.billing_enable_to_choose),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh) {
                 Column(Modifier.alpha(if (canChoose) 1f else .45f)) {
@@ -72,10 +73,11 @@ internal fun GooglePlaySettingsContent(serviceActive: Boolean) {
                     }
                 }
             }
-            if (accounts.isEmpty()) Text(stringResource(R.string.billing_empty),
+            if (serviceActive && accounts.isEmpty()) Text(stringResource(R.string.billing_empty),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            if (selected != null && selected !in accounts) Text(stringResource(R.string.billing_missing),
+            if (serviceActive && selected != null && selected !in accounts) Text(stringResource(R.string.billing_missing),
                 style = MaterialTheme.typography.bodySmall, color = colors.error)
+            if (serviceActive) {
             Text(stringResource(R.string.billing_status_title), style = MaterialTheme.typography.labelLarge)
             Text(stringResource(when (status) {
                 "ready" -> R.string.billing_ready
@@ -87,16 +89,17 @@ internal fun GooglePlaySettingsContent(serviceActive: Boolean) {
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Text(stringResource(R.string.billing_verify), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     prefs.edit().remove(Billing.SELECTED).putBoolean(Billing.ENABLED, false).apply()
-                }, enabled = enabled || selected != null, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.billing_reset)) }
+                }, enabled = serviceActive && (enabled || selected != null), modifier = Modifier.weight(1f)) { Text(stringResource(R.string.billing_reset)) }
                 Button(onClick = {
                     val intent = context.packageManager.getLaunchIntentForPackage(Billing.STORE)
                     if (intent == null || runCatching { context.startActivity(intent) }.isFailure) {
                         Toast.makeText(context, R.string.billing_store_unavailable, Toast.LENGTH_SHORT).show()
                     }
-                }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.billing_open_store)) }
+                }, enabled = serviceActive, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.billing_open_store)) }
             }
     }
 }

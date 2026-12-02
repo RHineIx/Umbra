@@ -92,4 +92,8 @@
     <string name="billing_enable_to_choose">Enable Account override to choose an account.</string>
     <string name="billing_status_title">Hook status</string>
     <string name="update_available">%1$s available</string>
+    <string name="scope_not_selected">Not in scope</string>
+    <string name="scope_module_inactive">Module inactive</string>
+    <string name="scope_checking">Checking scope…</string>
+    <string name="scope_unavailable">Scope unavailable</string>
 </resources>

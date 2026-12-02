@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun SpacebarSettingsScreen(initial: SpacebarSettings, onDismiss: () -> Unit, onSave: (SpacebarSettings) -> Unit) {
+internal fun SpacebarSettingsScreen(initial: SpacebarSettings, onDismiss: () -> Unit, onSave: (SpacebarSettings) -> Unit, canSave: Boolean = true) {
     var enabled by rememberSaveable { mutableStateOf(initial.enabled) }
     var selectedId by rememberSaveable { mutableIntStateOf(initial.icon.id) }
     var customImage by rememberSaveable { mutableStateOf(initial.customImage) }
@@ -101,7 +101,7 @@ internal fun SpacebarSettingsScreen(initial: SpacebarSettings, onDismiss: () -> 
                     }
                     Button(
                         onClick = { onSave(SpacebarSettings(enabled, selected, customImage, customTint)) },
-                        enabled = !importing && (!enabled || selected != SpacebarIcon.CUSTOM || bitmap != null),
+                        enabled = canSave && !importing && (!enabled || selected != SpacebarIcon.CUSTOM || bitmap != null),
                         shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     ) { Text(stringResource(R.string.action_save)) }

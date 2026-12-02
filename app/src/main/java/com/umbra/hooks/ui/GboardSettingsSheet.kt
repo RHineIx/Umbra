@@ -27,6 +27,7 @@ internal fun GboardSettingsSheet(
     onDismiss: () -> Unit,
     onSave: (() -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    saveEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -58,7 +59,7 @@ internal fun GboardSettingsSheet(
                         modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(android.R.string.cancel))
                     }
-                    Button(onClick = onSave, modifier = Modifier.defaultMinSize(minWidth = 96.dp, minHeight = 48.dp),
+                    Button(onClick = onSave, enabled = saveEnabled, modifier = Modifier.defaultMinSize(minWidth = 96.dp, minHeight = 48.dp),
                         shape = RoundedCornerShape(16.dp)) {
                         Text(stringResource(R.string.action_save), fontWeight = FontWeight.SemiBold)
                     }

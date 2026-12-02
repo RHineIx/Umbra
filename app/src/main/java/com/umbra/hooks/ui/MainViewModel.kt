@@ -29,13 +29,19 @@ class MainViewModel : ViewModel() {
         val frameworkVersionCode: Long? = null,
         val logsEnabled: Boolean = false,
         val isIconHidden: Boolean = false,
-        val availableUpdate: AppUpdate? = null
-    )
+        val availableUpdate: AppUpdate? = null,
+        val scopePackages: Set<String>? = null,
+        val isScopeChecking: Boolean = false,
+    ) {
+        fun scopeStatus(packageName: String): ScopeStatus =
+            ScopeStatus.resolve(isServiceActive, isScopeChecking, scopePackages, packageName)
+    }
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     private var xposedService: XposedService? = null
+    private var scopeJob: Job? = null
     private var updateJob: Job? = null
     private var nextUpdateCheckAt = 0L
 
@@ -65,27 +71,36 @@ class MainViewModel : ViewModel() {
     }
 
     fun updateServiceStatus(service: XposedService?) {
+        scopeJob?.cancel()
+        val changed = xposedService !== service
         xposedService = service
-        
-        if (service != null) {
-            _uiState.update { 
-                it.copy(
-                    isServiceActive = true,
-                    frameworkName = service.frameworkName,
-                    frameworkVersion = service.frameworkVersion,
-                    frameworkVersionCode = service.frameworkVersionCode
-                )
+        if (service == null) {
+            _uiState.update {
+                it.copy(isServiceActive = false, frameworkName = null, frameworkVersion = null,
+                    frameworkVersionCode = null, scopePackages = null, isScopeChecking = false)
             }
+            return
+        }
 
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val logs = PrefsManager.getInt(service, Constants.KEY_GLOBAL_LOGS, 0) == 1
-                    _uiState.update { it.copy(logsEnabled = logs) }
-                } catch (_: Throwable) {
-                }
+        _uiState.update {
+            it.copy(isServiceActive = true, isScopeChecking = true,
+                scopePackages = if (changed) null else it.scopePackages)
+        }
+        scopeJob = viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                val scope = runCatching { service.getScope().toSet() }.getOrNull()
+                val framework = runCatching {
+                    Triple(service.frameworkName, service.frameworkVersion, service.frameworkVersionCode)
+                }.getOrNull()
+                val logs = PrefsManager.getInt(service, Constants.KEY_GLOBAL_LOGS, 0) == 1
+                Triple(scope, framework, logs)
             }
-        } else {
-            _uiState.update { it.copy(isServiceActive = false) }
+            if (xposedService !== service) return@launch
+            _uiState.update {
+                it.copy(scopePackages = snapshot.first, isScopeChecking = false,
+                    frameworkName = snapshot.second?.first, frameworkVersion = snapshot.second?.second,
+                    frameworkVersionCode = snapshot.second?.third, logsEnabled = snapshot.third)
+            }
         }
     }
 

@@ -13,6 +13,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.umbra.hooks.ui.MainViewModel
+import com.umbra.hooks.ui.ScopePackages
+import com.umbra.hooks.ui.ScopeStatus
 import com.umbra.hooks.ui.UmbraScreen
 import com.umbra.hooks.ui.UmbraTheme
 import com.umbra.hooks.utils.Constants
@@ -71,8 +73,7 @@ class MainActivity : ComponentActivity() {
                     },
                     readClipboardSettings = {
                         val service = xposedService
-                        if (service == null) {
-                            toast(R.string.toast_service_disconnected)
+                        if (service == null || !canEditGboard()) {
                             null
                         } else {
                             PrefsManager.getInt(service, Constants.KEY_GBOARD_CLIPBOARD_LIMIT, Constants.DEFAULT_GBOARD_CLIPBOARD_LIMIT) to
@@ -80,12 +81,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     saveClipboardSettings = { limit, days ->
-                        handleGboardSettingsSaved(PrefsManager.putGboardClipboardSettings(xposedService, limit, days))
+                        canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardClipboardSettings(xposedService, limit, days))
                     },
                     readSpacebarSettings = {
                         val service = xposedService
-                        if (service == null) {
-                            toast(R.string.toast_service_disconnected)
+                        if (service == null || !canEditGboard()) {
                             null
                         } else {
                             SpacebarSettings(
@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     saveSpacebarSettings = { settings ->
-                        handleGboardSettingsSaved(PrefsManager.putGboardSpacebarSettings(xposedService, settings))
+                        canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardSpacebarSettings(xposedService, settings))
                     },
                 )
             }
@@ -138,6 +138,10 @@ class MainActivity : ComponentActivity() {
             if (hide) toast(R.string.toast_icon_hidden)
         }.onFailure { toast(R.string.toast_settings_failed) }
     }
+
+    private fun canEditGboard(): Boolean =
+        viewModel.uiState.value.scopeStatus(ScopePackages.GBOARD) == ScopeStatus.SCOPED &&
+            xposedService != null
 
     private fun handleGboardSettingsSaved(saved: Boolean): Boolean {
         if (saved) {
