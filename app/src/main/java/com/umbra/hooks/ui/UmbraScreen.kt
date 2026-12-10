@@ -214,9 +214,6 @@ fun UmbraScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.tb_adjustments_horizontal), null,
-                        Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Custom hooks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Text("Create rules and manage configurations", style = MaterialTheme.typography.bodySmall,

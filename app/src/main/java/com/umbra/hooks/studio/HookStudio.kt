@@ -18,6 +18,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.umbra.hooks.R
 import org.json.JSONObject
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontFamily
 
 @Composable
 internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
@@ -146,6 +153,7 @@ private fun LibraryPage(model: StudioLibrary) {
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.importFile(uri) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val item = model.configs.find { it.id == exporting }
@@ -177,6 +185,7 @@ private fun LibraryPage(model: StudioLibrary) {
                 items(items, key = { it.id }) { item ->
                     StudioCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            item.targets().firstOrNull()?.let { AppIcon(it); Spacer(Modifier.width(12.dp)) }
                             Column(Modifier.weight(1f)) {
                                 StudioTitle(item.name)
                                 Caption("${item.rules.size} rules")
@@ -195,6 +204,18 @@ private fun LibraryPage(model: StudioLibrary) {
                         val otherTargets = item.targets().filterNot { it == item.name }
                         if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
                         ConfigActions(model, item)
+                        item.targets().firstOrNull()?.let { packageName ->
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    context.packageManager.getLaunchIntentForPackage(packageName)?.let(context::startActivity)
+                                        ?: run { model.message = "This app has no launch activity." }
+                                }) { Text("Open app") }
+                                TextButton(onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", packageName, null)))
+                                }) { Text("Force stop in app settings") }
+                            }
+                        }
                     }
                 }
             }
@@ -205,17 +226,32 @@ private fun LibraryPage(model: StudioLibrary) {
     }
     model.configs.find { it.id == jsonId }?.let { item ->
         var raw by remember(item.id) { mutableStateOf(item.json().toString(2)) }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(onDismissRequest = { jsonId = null }, title = { Text("Configuration JSON") }, text = {
-            Column { Field("Umbra JSON", raw, { raw = it }, true); error?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
-        }, confirmButton = { TextButton(onClick = {
-            try {
-                val parsed = HookConfig.parse(JSONObject(raw))
-                model.edit(item)
-                model.draft = parsed.copy(id = item.id, selected = item.selected)
-                jsonId = null
-            } catch (e: Exception) { error = e.localizedMessage }
-        }) { Text("Review edits") } }, dismissButton = { TextButton(onClick = { jsonId = null }) { Text("Close") } })
+        var error by remember(item.id) { mutableStateOf<String?>(null) }
+        Dialog(onDismissRequest = { jsonId = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.86f), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioTitle("Configuration JSON")
+                    Caption("Edit the document, then review its rules before saving.")
+                    OutlinedTextField(value = raw, onValueChange = { raw = it; error = null },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        label = { Text("JSON") }, isError = error != null)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { jsonId = null }) { Text("Close") }
+                        Button(onClick = {
+                            try {
+                                val parsed = HookConfig.importDocument(JSONObject(raw))
+                                model.edit(item)
+                                model.draft = parsed.copy(id = item.id, selected = item.selected)
+                                jsonId = null
+                            } catch (e: Exception) { error = e.localizedMessage ?: "Invalid JSON" }
+                        }) { Text("Review edits") }
+                    }
+                }
+            }
+        }
     }
 }
 

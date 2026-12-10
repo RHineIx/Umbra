@@ -9,6 +9,10 @@ import androidx.compose.ui.Alignment
 import com.umbra.hooks.R
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 
 internal fun HookConfig.runtimeMask() = AdRule.selection(listOf(copy(selected = true)))
@@ -50,7 +54,11 @@ internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
 @Composable
 internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val choices = model.packages.filter { it.first.contains(query, true) || it.second.contains(query, true) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val installed = model.packages
+    val granted = model.scope.orEmpty().map { pkg -> installed.find { it.second == pkg } ?: (pkg to pkg) }
+    val choices = (granted + installed).distinctBy { it.second }
+        .filter { it.first.contains(query, true) || it.second.contains(query, true) }
     AlertDialog(onDismissRequest = close, title = { Text("App scope") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Field("Find installed app", query, { query = it })
@@ -61,12 +69,14 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
                     val granted = model.scope?.contains(pkg) == true
                     val pending = model.awaiting == pkg
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(pkg)
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(label, style = MaterialTheme.typography.titleSmall)
                             Caption(pkg)
                         }
                         when {
-                            granted -> Caption("In scope")
+                            granted -> TextButton(enabled = !model.busy, onClick = { removing = pkg }) { Text("Remove") }
                             pending -> TextButton(onClick = model::cancelRequest) { Text("Cancel") }
                             else -> TextButton(enabled = model.connected && !model.busy, onClick = { model.addPackage(pkg) }) { Text("Add") }
                         }
@@ -77,4 +87,19 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
             model.message?.let { Caption(it) }
         }
     }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
+    removing?.let { pkg ->
+        Confirm("Remove app from scope?", "This disables its selected custom hooks. Restart the app after removal.", "Remove", { removing = null }) {
+            removing = null
+            model.removePackage(pkg)
+        }
+    }
+}
+
+@Composable
+internal fun AppIcon(packageName: String) {
+    val context = LocalContext.current
+    val bitmap = remember(packageName) {
+        runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(48, 48).asImageBitmap() }.getOrNull()
+    }
+    if (bitmap != null) Image(bitmap, contentDescription = null, modifier = Modifier.size(40.dp))
 }

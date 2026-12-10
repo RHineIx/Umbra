@@ -159,6 +159,18 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         message = "Apps added to scope."
     }
 
+    fun removePackage(packageName: String) = work {
+        val service = checkNotNull(framework) { "Connect to LSPosed first." }
+        withContext(Dispatchers.IO) { service.removeScope(listOf(packageName)) }
+        check(service === framework) { "Framework disconnected. Refresh and retry." }
+        scope = withContext(Dispatchers.IO) { service.scope.toSet() }
+        check(packageName !in scope.orEmpty()) { "LSPosed has not removed this app from scope." }
+        val updated = configs.map { if (it.selected && packageName in it.targets()) it.copy(selected = false) else it }
+        persist(updated, catalogs, AdRule.selection(updated))
+        flush(service)
+        message = "Removed from scope. Restart the app to clear existing hooks."
+    }
+
     fun addPackage(packageName: String) = work {
         approve(listOf(packageName), packageName)
         message = "App added to scope."
