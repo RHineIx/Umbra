@@ -1,0 +1,189 @@
+package com.umbra.hooks.studio
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import android.content.pm.PackageManager
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
+    var reviewing by rememberSaveable { mutableStateOf(false) }
+    var picker by rememberSaveable { mutableStateOf(false) }
+    var removing by rememberSaveable { mutableIntStateOf(-1) }
+    var showProblem by rememberSaveable { mutableStateOf(false) }
+    val save: (Boolean) -> Unit = { selected ->
+        showProblem = true
+        if (config.problem() == null) model.save(selected)
+    }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { StudioCard {
+                StudioTitle("Configuration")
+                Field("Name", config.name, { model.draft = config.copy(name = it) })
+                Field("App packages · one per line", config.packages, { model.draft = config.copy(packages = it) }, true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(enabled = !model.busy, onClick = { picker = true; model.readPackages() }) { Text("Choose installed app") }
+                    TextButton(enabled = config.targets().isNotEmpty(), onClick = { reviewing = true }) { Text("Review configuration") }
+                }
+            } }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { StudioTitle("Rules (${config.rules.size})") }
+                    FilledTonalButton(enabled = config.rules.size < 256 && !model.busy, onClick = {
+                        model.ruleIndex = -1; model.rule = HookRule()
+                    }) { Text("Add rule") }
+                }
+            }
+            if (config.rules.isEmpty()) item { Caption("Add a rule to describe a method and its intended action.") }
+            items(config.rules.size) { i ->
+                val rule = config.rules[i]
+                StudioCard {
+                    StudioTitle(rule.name)
+                    Caption("${rule.lookup.label} · ${rule.action.label}")
+                    Caption("Match status: not checked")
+                    Row {
+                        TextButton(onClick = { model.ruleIndex = i; model.rule = rule }) { Text("Edit") }
+                        TextButton(onClick = { removing = i }) { Text("Remove") }
+                    }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            if (showProblem) config.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !model.busy, onClick = { save(config.selected) }) { Text("Save") }
+                if (!config.selected) Button(enabled = !model.busy, onClick = { save(true) }) { Text("Save & select") }
+            }
+        }
+    }
+    if (removing in config.rules.indices) Confirm("Remove rule?", config.rules[removing].name, "Remove", { removing = -1 }) {
+        model.draft = config.copy(rules = config.rules.filterIndexed { i, _ -> i != removing })
+        removing = -1
+    }
+    if (reviewing) ConfigReview(config) { reviewing = false }
+    if (picker) {
+        var query by rememberSaveable { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { picker = false }, title = { Text("Installed apps") }, text = {
+            Column {
+                Field("Search name or package", query, { query = it })
+                val choices = model.packages.filter { it.first.contains(query, true) || it.second.contains(query, true) }
+                if (choices.isEmpty() && !model.busy) Caption("No matching launcher apps. You can also enter a package manually.")
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    items(choices, key = { it.second }) { (label, pkg) ->
+                        Column(Modifier.fillMaxWidth().clickable {
+                            model.draft = config.copy(packages = (config.targets() + pkg).distinct().joinToString("\n"))
+                            picker = false
+                        }.padding(vertical = 10.dp)) { StudioTitle(label); Caption(pkg) }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { picker = false }) { Text("Close") } })
+    }
+}
+
+@Composable
+private fun ConfigReview(config: HookConfig, close: () -> Unit) {
+    val pm = LocalContext.current.packageManager
+    val targets = config.targets()
+    val versions by produceState<Map<String, String>?>(null, targets) {
+        value = withContext(Dispatchers.IO) {
+            targets.associateWith { pkg ->
+                try { pm.getPackageInfo(pkg, 0).versionName ?: "Installed" }
+                catch (_: PackageManager.NameNotFoundException) { "Unavailable on this device" }
+                catch (_: SecurityException) { "Not visible to Umbra" }
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("Configuration review") }, text = {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { StudioTitle("Target apps") }
+            items(targets) { pkg -> Column { Text(pkg); Caption(versions?.get(pkg) ?: "Checking version…") } }
+            item { HorizontalDivider(); StudioTitle("Rule definitions") }
+            items(config.rules.size) { i ->
+                val rule = config.rules[i]
+                Column { Text(rule.name); Caption(rule.problem() ?: "Definition valid · match not checked") }
+            }
+            item { Caption(config.problem() ?: "Ready to save. Method matches require a connected runtime.") }
+        }
+    }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
+}
+
+@Composable
+private fun <T> Choices(values: List<T>, current: T, label: (T) -> String, select: (T) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        values.forEach { value -> FilterChip(selected = current == value, onClick = { select(value) }, label = { Text(label(value)) }) }
+    }
+}
+
+@Composable
+internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> Unit) {
+    var advanced by rememberSaveable { mutableStateOf(rule.returnType.isNotEmpty() || rule.matchParameters || rule.flags.isNotEmpty() ||
+        rule.opcodes.isNotEmpty() || rule.count.isNotEmpty()) }
+    var validate by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StudioCard { Field("Rule name", rule.name, { change(rule.copy(name = it)) }) }
+            StudioCard {
+                StudioTitle("Find method")
+                Choices(Lookup.entries, rule.lookup, { it.label }) { change(rule.copy(lookup = it)) }
+                if (rule.lookup != Lookup.TEXT) Field("Class name or descriptor", rule.owner, { change(rule.copy(owner = it)) })
+                if (rule.lookup == Lookup.EXACT) Field("Method name", rule.method, { change(rule.copy(method = it)) })
+                else Field("Text in method", rule.needle, { change(rule.copy(needle = it)) })
+                TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced matching" else "Advanced matching") }
+                if (advanced) {
+                    Field("Return type (optional)", rule.returnType, { change(rule.copy(returnType = it)) })
+                    Caption("Access flags")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HookRule.allowedFlags.forEach { flag ->
+                            FilterChip(selected = flag in rule.flags, onClick = {
+                                val flags = if (flag in rule.flags) rule.flags - flag else rule.flags + flag
+                                change(rule.copy(flags = flags))
+                            }, label = { Text(flag) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Match parameter types", Modifier.weight(1f))
+                        Switch(rule.matchParameters, { change(rule.copy(matchParameters = it)) })
+                    }
+                    if (rule.matchParameters) {
+                        Choices(listOf(false,true), rule.consecutive, { if (it) "Consecutive types" else "Full signature" }) {
+                            change(rule.copy(consecutive = it))
+                        }
+                        Field("Parameter types · one per line", rule.parameters, { change(rule.copy(parameters = it)) }, true)
+                    }
+                    Field("Parameter count (optional)", rule.count, { change(rule.copy(count = it)) })
+                    Field("Opcodes · one per line (optional)", rule.opcodes, { change(rule.copy(opcodes = it)) }, true)
+                }
+            }
+            StudioCard {
+                StudioTitle("Match selection")
+                Choices(Selection.entries, rule.selection, { it.label }) { change(rule.copy(selection = it)) }
+                if (rule.selection == Selection.INDEX) Field("Index (starts at 0)", rule.index, { change(rule.copy(index = it)) })
+            }
+            StudioCard {
+                StudioTitle("Action")
+                Choices(Action.entries.filter(rule::allows), rule.action, { it.label }) { change(rule.copy(action = it, value = "")) }
+                if (!rule.allows(rule.action)) Caption("Select an action compatible with the return type.")
+                if (rule.action in setOf(Action.INT, Action.LONG, Action.TEXT)) Field("Value", rule.value, { change(rule.copy(value = it)) })
+                if (rule.action == Action.FIELDS) Field("Static fields · name=true or name=false per line", rule.value, { change(rule.copy(value = it)) }, true)
+                if (rule.action == Action.ARGUMENTS) Field("Arguments · JSON object keyed by index", rule.value, { change(rule.copy(value = it)) }, true)
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            if (validate) rule.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(modifier = Modifier.fillMaxWidth(), onClick = { validate = true; if (rule.problem() == null) save() }) { Text("Save rule") }
+        }
+    }
+}

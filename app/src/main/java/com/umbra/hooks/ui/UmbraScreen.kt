@@ -80,6 +80,7 @@ fun UmbraScreen(
     readSpacebarSettings: () -> SpacebarSettings? = { null },
     saveSpacebarSettings: (SpacebarSettings) -> Boolean = { false },
     onUpdateClick: (AppUpdate) -> Unit = {},
+    onStudioClick: () -> Unit = {},
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var lastAutoExpandedTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -207,6 +208,19 @@ fun UmbraScreen(
                 tag = "google_play",
             ) {
                 GooglePlaySettingsContent(playScope)
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(onClick = onStudioClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Custom hooks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("Create rules and manage configurations", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
+                }
             }
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(
