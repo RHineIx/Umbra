@@ -69,8 +69,6 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
                     val granted = model.scope?.contains(pkg) == true
                     val pending = model.awaiting == pkg
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AppIcon(pkg)
-                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(label, style = MaterialTheme.typography.titleSmall)
                             Caption(pkg)

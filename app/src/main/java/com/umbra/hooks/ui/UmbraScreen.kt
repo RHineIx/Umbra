@@ -135,7 +135,7 @@ fun UmbraScreen(
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(homeScrollState).padding(24.dp)
+            Modifier.fillMaxSize().clearFocusOnBackground().safeDrawingPadding().verticalScroll(homeScrollState).padding(24.dp)
         ) {
             Column(Modifier.padding(vertical = 24.dp)) {
                 val appName = stringResource(R.string.app_name)

@@ -84,6 +84,7 @@ internal fun SpacebarSettingsScreen(initial: SpacebarSettings, onDismiss: () -> 
     var choosingIcon by rememberSaveable { mutableStateOf(false) }
     BackHandler(onBack = onDismiss)
     Scaffold(
+        modifier = Modifier.clearFocusOnBackground(),
         containerColor = colors.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {

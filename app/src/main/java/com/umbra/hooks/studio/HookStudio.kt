@@ -17,13 +17,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.umbra.hooks.R
+import com.umbra.hooks.ui.clearFocusOnBackground
 import org.json.JSONObject
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontFamily
 
 @Composable
@@ -93,7 +92,7 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
         snack.showSnackbar(msg)
         model.message = null
     }
-    Scaffold(modifier = Modifier.fillMaxSize().imePadding(), contentWindowInsets = WindowInsets.safeDrawing,
+    Scaffold(modifier = Modifier.fillMaxSize().clearFocusOnBackground().imePadding(), contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
             Column {
@@ -213,7 +212,7 @@ private fun LibraryPage(model: StudioLibrary) {
                                 TextButton(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                         Uri.fromParts("package", packageName, null)))
-                                }) { Text("Force stop in app settings") }
+                                }) { Text("Force stop") }
                             }
                         }
                     }
@@ -227,31 +226,26 @@ private fun LibraryPage(model: StudioLibrary) {
     model.configs.find { it.id == jsonId }?.let { item ->
         var raw by remember(item.id) { mutableStateOf(item.json().toString(2)) }
         var error by remember(item.id) { mutableStateOf<String?>(null) }
-        Dialog(onDismissRequest = { jsonId = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.86f), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StudioTitle("Configuration JSON")
-                    Caption("Edit the document, then review its rules before saving.")
+        AlertDialog(onDismissRequest = { jsonId = null },
+            title = { Text("Configuration JSON") },
+            text = {
+                Column(Modifier.widthIn(min = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = raw, onValueChange = { raw = it; error = null },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 360.dp),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         label = { Text("JSON") }, isError = error != null)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { jsonId = null }) { Text("Close") }
-                        Button(onClick = {
-                            try {
-                                val parsed = HookConfig.importDocument(JSONObject(raw))
-                                model.edit(item)
-                                model.draft = parsed.copy(id = item.id, selected = item.selected)
-                                jsonId = null
-                            } catch (e: Exception) { error = e.localizedMessage ?: "Invalid JSON" }
-                        }) { Text("Review edits") }
-                    }
                 }
-            }
-        }
+            },
+            confirmButton = { TextButton(onClick = {
+                try {
+                    val parsed = HookConfig.importDocument(JSONObject(raw))
+                    model.edit(item)
+                    model.draft = parsed.copy(id = item.id, selected = item.selected)
+                    jsonId = null
+                } catch (e: Exception) { error = e.localizedMessage ?: "Invalid JSON" }
+            }) { Text("Review edits") } },
+            dismissButton = { TextButton(onClick = { jsonId = null }) { Text("Close") } })
     }
 }
 
