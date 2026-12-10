@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.libxposed.service.XposedService
+import com.umbra.hooks.utils.Constants
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,6 +88,92 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     var packages by mutableStateOf(emptyList<Pair<String, String>>())
         private set
 
+    private var framework: XposedService? = null
+    private var refreshQueued = false
+    private var approval: CompletableDeferred<Unit>? = null
+    private var requestedPackages = emptyList<String>()
+    private var pendingMask: Int? = null
+    var scope by mutableStateOf<Set<String>?>(null)
+        private set
+    var applied by mutableStateOf<Int?>(null)
+        private set
+    var awaiting by mutableStateOf<String?>(null)
+        private set
+    var connected by mutableStateOf(false)
+        private set
+
+    fun connect(service: XposedService?) {
+        if (framework !== service) {
+            approval?.completeExceptionally(IllegalStateException("Framework connection changed. Please retry."))
+            scope = null
+            applied = null
+        }
+        framework = service
+        connected = service != null
+        if (service == null) return
+        approval?.let { reply ->
+            val packages = requestedPackages
+            viewModelScope.launch {
+                val granted = withContext(Dispatchers.IO) { runCatching { service.scope.containsAll(packages) }.getOrDefault(false) }
+                if (granted && framework === service && approval === reply) reply.complete(Unit)
+            }
+        }
+        if (busy || !loaded) refreshQueued = true else refresh()
+    }
+
+    private fun refresh(): Unit = work {
+        val service = framework ?: return@work
+        val snapshot = withContext(Dispatchers.IO) {
+            service.scope.toSet() to service.getRemotePreferences(Constants.PREFS_FILE).getInt(DARK_TUNNEL_SELECTION, 0)
+        }
+        if (framework === service) {
+            scope = snapshot.first
+            applied = snapshot.second
+            val retained = snapshot.second and AdRule.selection(configs)
+            if (pendingMask == null && retained != snapshot.second) persist(configs, catalogs, retained)
+            flush(service)
+        }
+    }
+
+    private suspend fun approve(targets: List<String>, requestId: String) {
+        val service = checkNotNull(framework) { "Enable Umbra in LSPosed, then try again." }
+        scope = ensureScope(targets, read = {
+            check(service === framework) { "Framework disconnected." }
+            withContext(Dispatchers.IO) { service.scope.toSet() }
+        }, request = { missing ->
+            val reply = CompletableDeferred<Unit>()
+            requestedPackages = missing
+            approval = reply
+            awaiting = requestId
+            try { requestApproval(service, missing, reply) }
+            finally { awaiting = null; approval = null; reply.cancel() }
+        })
+    }
+
+    fun cancelRequest() {
+        approval?.completeExceptionally(IllegalStateException("Scope request cancelled in Umbra."))
+    }
+
+    fun addScope(item: HookConfig) = work {
+        approve(item.targets(), item.id)
+        message = "Apps added to scope."
+    }
+
+    fun addPackage(packageName: String) = work {
+        approve(listOf(packageName), packageName)
+        message = "App added to scope."
+    }
+
+    private suspend fun flush(service: XposedService) {
+        val mask = pendingMask ?: return
+        val success = withContext(Dispatchers.IO) {
+            service.getRemotePreferences(Constants.PREFS_FILE).edit().putInt(DARK_TUNNEL_SELECTION, mask).commit()
+        }
+        check(success && service === framework) { "Changes saved locally. Reconnect to LSPosed to finish applying them." }
+        applied = mask
+        persist(configs, catalogs, null)
+    }
+
     init { load() }
 
     private fun work(block: suspend () -> Unit) {
@@ -94,36 +183,45 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { message = e.localizedMessage ?: "Could not read or save this document." }
-            finally { busy = false }
+            finally {
+                busy = false
+                if (refreshQueued && loaded) {
+                    refreshQueued = false
+                    if (framework != null) refresh()
+                }
+            }
         }
     }
 
     fun load() = work {
-        val (items, sources) = withContext(Dispatchers.IO) {
+        val (items, sources, journal) = withContext(Dispatchers.IO) {
             val json = try { library.openRead().use { JSONObject(it.readDocument(8 * 1024 * 1024)) } }
                 catch (e: FileNotFoundException) { if (library.baseFile.exists()) throw e else JSONObject() }
             val items = json.optJSONArray("configs") ?: JSONArray()
             val sources = json.optJSONArray("sources") ?: JSONArray()
-            (0 until items.length()).map {
+            val savedItems = (0 until items.length()).map {
                 val j = items.getJSONObject(it)
                 HookConfig.parse(j).copy(id = j.getString("id"), selected = j.getBoolean("selected"))
-            } to (0 until sources.length()).map {
+            }
+            val savedSources = (0 until sources.length()).map {
                 val j = sources.getJSONObject(it)
                 Catalog.read(j.getString("url"), j.getJSONObject("document"))
             }
+            Triple(savedItems, savedSources, if (json.has("pendingMask")) json.getInt("pendingMask") else null)
         }
+        pendingMask = journal
         configs = items
         catalogs = sources
         loaded = true
     }
 
-    private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>) {
+    private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>, journal: Int? = pendingMask) {
         withContext(Dispatchers.IO) {
             val configsJson = JSONArray()
             items.forEach { configsJson.put(it.json().put("id", it.id).put("selected", it.selected)) }
             val sourcesJson = JSONArray()
             sources.forEach { sourcesJson.put(JSONObject().put("url", it.url).put("document", it.document)) }
-            val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson).toString().toByteArray()
+            val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson).put("pendingMask", journal).toString().toByteArray()
             require(bytes.size <= 8 * 1024 * 1024) { "Library storage limit reached." }
             val stream = library.startWrite()
             try { stream.write(bytes); library.finishWrite(stream) }
@@ -131,6 +229,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         }
         configs = items
         catalogs = sources
+        pendingMask = journal
     }
 
     fun edit(config: HookConfig) {
@@ -141,22 +240,41 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun closeDraft() { draft = null; original = null; rule = null }
 
-    fun save(selected: Boolean) {
-        val item = draft?.copy(selected = selected) ?: return
+    private suspend fun storeConfig(item: HookConfig, sync: Boolean) {
+        val items = if (configs.any { it.id == item.id }) configs.map { if (it.id == item.id) item else it }
+            else configs + item
+        persist(items, catalogs, if (sync) AdRule.selection(items) else pendingMask)
+        if (sync) framework?.let { flush(it) }
+    }
+
+    fun save(activate: Boolean) {
+        val item = draft ?: return
         item.problem()?.let { message = it; return }
         work {
             require(item.json().toString(2).toByteArray().size <= documentLimit) { "Configuration is too large to export." }
-            persist(if (configs.none { it.id == item.id }) configs + item else configs.map { if (it.id == item.id) item else it }, catalogs)
+            if (activate) approve(item.targets(), item.id)
+            val wasSelected = configs.any { it.id == item.id && it.selected }
+            storeConfig(item.copy(selected = activate), activate || wasSelected)
             closeDraft()
-            message = "Configuration saved."
+            message = if (activate) "Enabled. Restart the target app." else "Configuration saved."
         }
     }
 
-    fun choose(item: HookConfig) = work {
-        persist(configs.map { if (it.id == item.id) it.copy(selected = !it.selected) else it }, catalogs)
+    fun enable(item: HookConfig, enabled: Boolean) = work {
+        if (enabled) approve(item.targets(), item.id)
+        storeConfig(item.copy(selected = enabled), true)
+        message = when {
+            pendingMask != null -> "Changes saved. They will sync when LSPosed reconnects."
+            enabled -> "Enabled. Restart the target app."
+            else -> "Disabled. Restart the target app."
+        }
     }
 
-    fun remove(item: HookConfig) = work { persist(configs.filterNot { it.id == item.id }, catalogs) }
+    fun remove(item: HookConfig) = work {
+        val items = configs.filterNot { it.id == item.id }
+        persist(items, catalogs, if (item.selected) AdRule.selection(items) else pendingMask)
+        if (item.selected) framework?.let { flush(it) }
+    }
 
     fun importFile(uri: Uri) = work {
         val item = withContext(Dispatchers.IO) {

@@ -27,9 +27,6 @@ internal enum class AdRule(val bit: Int, val title: String, val owner: String, v
         flags = if (static) setOf("public", "static") else setOf("public"), selection = Selection.ALL)
 
     companion object {
-        fun preset() = HookConfig(name = "Dark Tunnel 1.0.26 · Ads", packages = DARK_TUNNEL,
-            rules = entries.map { it.definition() })
-
         fun identify(rule: HookRule): AdRule? = entries.find { it.definition().copy(name = rule.name) == rule }
 
         fun selection(configs: List<HookConfig>): Int = configs.asSequence()

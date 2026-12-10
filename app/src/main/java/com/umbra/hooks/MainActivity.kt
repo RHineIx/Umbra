@@ -47,13 +47,13 @@ class MainActivity : ComponentActivity() {
             override fun onServiceBind(service: XposedService) {
                 xposedService = service
                 activityRef.get()?.let { activity ->
-                    activity.runOnUiThread { activity.viewModel.updateServiceStatus(service) }
+                    activity.runOnUiThread { activity.updateFramework(service) }
                 }
             }
             override fun onServiceDied(service: XposedService) {
                 xposedService = null
                 activityRef.get()?.let { activity ->
-                    activity.runOnUiThread { activity.viewModel.updateServiceStatus(null) }
+                    activity.runOnUiThread { activity.updateFramework(null) }
                 }
             }
         }
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
                 val pages = rememberSaveableStateHolder()
                 if (showStudio) {
-                    HookStudio(studio, xposedService, state.scopeStatus(com.umbra.hooks.studio.DARK_TUNNEL)) { showStudio = false }
+                    HookStudio(studio) { showStudio = false }
                     return@UmbraTheme
                 }
                 pages.SaveableStateProvider("home") {
@@ -136,7 +136,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         viewModel.checkLauncherIconState(this)
-        viewModel.updateServiceStatus(xposedService)
+        updateFramework(xposedService)
+    }
+
+    private fun updateFramework(service: XposedService?) {
+        viewModel.updateServiceStatus(service)
+        studio.connect(service)
     }
 
     override fun onDestroy() {

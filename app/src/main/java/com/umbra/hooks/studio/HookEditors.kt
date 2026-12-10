@@ -61,10 +61,15 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            if (model.awaiting == config.id) Caption("Approve the scope request in LSPosed to continue.")
             if (showProblem) config.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !model.busy, onClick = { save(config.selected) }) { Text("Save") }
-                if (!config.selected) Button(enabled = !model.busy, onClick = { save(true) }) { Text("Save & select") }
+                val supported = config.runtimeMask() != 0
+                if (!config.selected || !supported) OutlinedButton(enabled = !model.busy, onClick = { save(false) }) { Text("Save") }
+                if (supported) Button(enabled = !model.busy && model.connected, onClick = { save(true) }) {
+                    Text(if (config.selected) "Save changes" else "Save & enable")
+                }
+                if (model.awaiting == config.id) TextButton(onClick = model::cancelRequest) { Text("Cancel request") }
             }
         }
     }
@@ -120,7 +125,7 @@ private fun ConfigReview(config: HookConfig, close: () -> Unit) {
                 val rule = config.rules[i]
                 Column { Text(rule.name); Caption(rule.problem() ?: ruleStatus(config, rule)) }
             }
-            item { Caption(config.problem() ?: "Ready to save. Apply supported rules from the Selected tab.") }
+            item { Caption(config.problem() ?: "Ready to save.") }
         }
     }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
 }

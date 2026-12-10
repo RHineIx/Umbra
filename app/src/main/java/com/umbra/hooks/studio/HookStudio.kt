@@ -16,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.libxposed.service.XposedService
-import com.umbra.hooks.ui.ScopeStatus
 import com.umbra.hooks.R
 import org.json.JSONObject
 
@@ -54,7 +52,7 @@ internal fun Confirm(title: String, body: String, action: String, close: () -> U
 }
 
 @Composable
-internal fun HookStudio(model: StudioLibrary, service: XposedService?, scope: ScopeStatus, close: () -> Unit) {
+internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val config = model.draft
     val rule = model.rule
@@ -105,7 +103,7 @@ internal fun HookStudio(model: StudioLibrary, service: XposedService?, scope: Sc
                     model.rule = null
                 }
                 config != null -> ConfigEditor(model, config)
-                else -> pages.SaveableStateProvider("library") { LibraryPage(model, service, scope) }
+                else -> pages.SaveableStateProvider("library") { LibraryPage(model) }
             }
         }
     }
@@ -116,9 +114,10 @@ internal fun HookStudio(model: StudioLibrary, service: XposedService?, scope: Sc
 }
 
 @Composable
-private fun LibraryPage(model: StudioLibrary, service: XposedService?, scope: ScopeStatus) {
+private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var query by rememberSaveable { mutableStateOf("") }
+    var scopePicker by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -131,14 +130,15 @@ private fun LibraryPage(model: StudioLibrary, service: XposedService?, scope: Sc
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Library", "Selected", "Sources").forEach { label ->
+            listOf("Library", "Sources").forEach { label ->
                 FilterChip(selected = tab == label, onClick = { tab = label }, label = { Text(label) })
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(enabled = !model.busy, onClick = { scopePicker = true; model.readPackages() }) { Text("App scope") }
         }
         if (tab == "Sources") SourcesPage(model)
         else {
-            val items = model.configs.filter { (tab != "Selected" || it.selected) &&
-                (it.name.contains(query, true) || it.packages.contains(query, true)) }
+            val items = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,25 +146,17 @@ private fun LibraryPage(model: StudioLibrary, service: XposedService?, scope: Sc
                         OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Import JSON") }
                     }
                 }
-                if (tab == "Selected") item { DarkTunnelControls(model, service, scope) }
-                else item {
-                    OutlinedButton(enabled = !model.busy, onClick = { model.edit(AdRule.preset()) }) {
-                        Text("Use Dark Tunnel 1.0.26 preset")
-                    }
-                }
-                item { Field("Search configurations or packages", query, { query = it }) }
+                if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
                 if (items.isEmpty()) item { StudioCard {
-                    StudioTitle(when { query.isNotBlank() -> "No matches"; tab == "Selected" -> "No selected configurations"; else -> "Your library is empty" })
-                    Caption(when { query.isNotBlank() -> "Try a different name or app package."
-                        tab == "Selected" -> "Select a saved configuration from your library."
-                        else -> "Create your first configuration or import an Umbra JSON file." })
+                    StudioTitle(if (query.isBlank()) "Your library is empty" else "No matches")
+                    Caption(if (query.isBlank()) "Import a JSON file or create your first configuration." else "Try another name or package.")
                 } }
                 items(items, key = { it.id }) { item ->
                     StudioCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 StudioTitle(item.name)
-                                Caption("${item.rules.size} rules · ${if (item.selected) "Selected" else "Draft"}")
+                                Caption("${item.rules.size} rules")
                             }
                             Box {
                                 TextButton(onClick = { menu = item.id }) { Text("More") }
@@ -177,18 +169,15 @@ private fun LibraryPage(model: StudioLibrary, service: XposedService?, scope: Sc
                                 }
                             }
                         }
-                        Caption(item.targets().joinToString("\n"))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(enabled = !model.busy, onClick = { model.edit(item) }) { Text("Edit rules") }
-                            OutlinedButton(enabled = !model.busy, onClick = { model.choose(item) }) {
-                                Text(if (item.selected) "Deselect" else "Select")
-                            }
-                        }
+                        val otherTargets = item.targets().filterNot { it == item.name }
+                        if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
+                        ConfigActions(model, item)
                     }
                 }
             }
         }
     }
+    if (scopePicker) ScopePicker(model) { scopePicker = false }
     model.configs.find { it.id == deleting }?.let { item ->
         Confirm("Delete configuration?", item.name, "Delete", { deleting = null }) { deleting = null; model.remove(item) }
     }

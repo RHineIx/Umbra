@@ -10,7 +10,7 @@ class DarkTunnelProfileTest {
     @Test fun importsAllSixVerifiedSignaturesAndRoundTrips() {
         val config = HookConfig.importDocument(document())
         assertNull(config.problem())
-        assertEquals(AdRule.preset().rules, config.rules)
+        assertEquals(AdRule.entries.map { it.definition() }, config.rules)
         assertEquals(config.rules, HookConfig.parse(config.json()).rules)
         assertEquals(0, AdRule.selection(listOf(config)))
         assertEquals(63, AdRule.selection(listOf(config.copy(selected = true))))
