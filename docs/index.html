@@ -76,7 +76,7 @@
     td:first-child { color: var(--text); font-weight: 620; white-space: nowrap; }
     code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
     code { color: var(--accent-strong); font-size: .9em; }
-    pre { padding: 25px; margin: 0; overflow-x: auto; background: #0b0e16; border: 1px solid var(--line); border-radius: 18px; color: #d5def2; font-size: .84rem; line-height: 1.65; tab-size: 2; }
+    pre { padding: 25px; margin: 0; max-height: 650px; overflow: auto; background: #0b0e16; border: 1px solid var(--line); border-radius: 18px; color: #d5def2; font-size: .84rem; line-height: 1.65; tab-size: 2; }
     pre code { color: inherit; font-size: inherit; }
     .code-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 28px 0 10px; }
     .code-heading h3 { margin: 0; }
@@ -125,7 +125,7 @@
         <a class="button" href="#json">View JSON example</a>
       </div>
       <div class="status" aria-label="Current verification status">
-        <div><strong>Verified on a device</strong><span>An exact method hook changed text arguments in CodeDigest 2.0.0.</span></div>
+        <div><strong>Prior target evidence</strong><span>Dark Tunnel 1.0.26 ad-call signatures were tested by the project owner.</span></div>
         <div><strong>Implemented in runtime</strong><span>Exact matching, DexKit lookups, typed actions, and per-rule logs.</span></div>
         <div><strong>Still needs device tests</strong><span>Every DexKit mode, every action, and behavior across app updates.</span></div>
       </div>
@@ -164,7 +164,7 @@
         <div class="card"><h3>Selection</h3><p><code>UNIQUE</code> requires exactly one match. <code>FIRST</code>, <code>LAST</code>, <code>ALL</code>, and <code>INDEX</code> select from results sorted by signature. Indexes start at 0; their meaning can change after an app update.</p></div>
       </div>
       <p>Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, and <code>V</code>. For exact rules, specifying every parameter is usually safer than matching by method name alone.</p>
-      <div class="callout warn"><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method caused a blank CodeDigest screen during testing. Start with a reversible argument or return value change, and test one rule at a time.</div>
+      <div class="callout warn"><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method can leave an entire screen blank. Start with a reversible argument or return value change, and test one rule at a time.</div>
     </section>
 
     <section id="actions">
@@ -179,7 +179,7 @@
           <tr><td><code>INT</code> / <code>LONG</code></td><td>Returns a primitive integer or long. Put the numeric value in <code>value</code>.</td></tr>
           <tr><td><code>TEXT</code></td><td>Returns the text in <code>value</code> when the method's return type accepts a String.</td></tr>
           <tr><td><code>FIELDS</code></td><td>Sets non-final static boolean fields on the method's declaring class, then calls the original method. Use lines such as <code>enabled=true</code>.</td></tr>
-          <tr><td><code>ARGUMENTS</code></td><td>Replaces indexed arguments, then calls the original method. Use a JSON object in <code>value</code>, for example <code>{"0":"Umbra hook active"}</code>.</td></tr>
+          <tr><td><code>ARGUMENTS</code></td><td>Replaces indexed arguments, then calls the original method. Use a JSON object in <code>value</code>, for example <code>{"0":"Example text"}</code>.</td></tr>
         </tbody>
       </table></div>
       <p><code>ARGUMENTS</code> supports simple JSON values compatible with the parameter type: booleans, supported numeric primitives and wrappers, one-character strings for <code>char</code>, strings, and null for references. Nested objects and arrays are not supported. The change applies to <em>every call</em> of the matched method; there is currently no condition such as “only when the old text equals X.”</p>
@@ -189,36 +189,143 @@
     <section id="json">
       <div class="eyebrow">04 · Portable format</div>
       <h2>Preview a complete configuration</h2>
-      <p class="section-intro">This example matches the tested CodeDigest 2.0.0 APK. It changes a text argument used by the About links. The obfuscated names are version-specific; do not reuse them for another build without inspecting it.</p>
-      <div class="code-heading"><h3>CodeDigest text test</h3><span class="tag">Umbra JSON · schema 1</span></div>
+      <p class="section-intro">This six-rule Umbra configuration targets the ad-loading methods identified in Dark Tunnel 1.0.26. The final rule uses an obfuscated class and is especially version-sensitive. Import it as a draft, review every rule, and test it only against the intended build.</p>
+      <div class="code-heading"><h3>Dark Tunnel 1.0.26 ad-call rules</h3><span class="tag">Umbra JSON · schema 1</span></div>
       <pre><code>{
-  "format": "umbra.hooks",
-  "schemaVersion": 1,
-  "name": "CodeDigest 2.0.0 safe text test",
-  "packages": ["com.codedigest.ix"],
-  "rules": [
+  &quot;format&quot;: &quot;umbra.hooks&quot;,
+  &quot;schemaVersion&quot;: 1,
+  &quot;name&quot;: &quot;Dark Tunnel 1.0.26 ad-call test&quot;,
+  &quot;packages&quot;: [
+    &quot;net.darktunnel.app&quot;
+  ],
+  &quot;rules&quot;: [
     {
-      "name": "Replace About link labels",
-      "lookup": "EXACT",
-      "owner": "Lx5;",
-      "method": "a",
-      "needle": "",
-      "parameters": "Ljava/lang/String;\nLf12;\nLr80;\nLz90;\nI",
-      "matchParameters": true,
-      "consecutive": false,
-      "returnType": "V",
-      "flags": ["public", "static", "final"],
-      "selection": "UNIQUE",
-      "index": "",
-      "action": "ARGUMENTS",
-      "value": "{\"0\":\"Umbra hook active\"}",
-      "count": "5",
-      "opcodes": ""
+      &quot;name&quot;: &quot;Block Banner Ads&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lcom/google/android/gms/ads/BaseAdView;&quot;,
+      &quot;method&quot;: &quot;loadAd&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Lcom/google/android/gms/ads/AdRequest;&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;1&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Block Interstitial Ads&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lcom/google/android/gms/ads/interstitial/InterstitialAd;&quot;,
+      &quot;method&quot;: &quot;load&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Landroid/content/Context;\nLjava/lang/String;\nLcom/google/android/gms/ads/AdRequest;\nLcom/google/android/gms/ads/interstitial/InterstitialAdLoadCallback;&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;,
+        &quot;static&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;4&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Block App Open Ads&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lcom/google/android/gms/ads/appopen/AppOpenAd;&quot;,
+      &quot;method&quot;: &quot;load&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Landroid/content/Context;\nLjava/lang/String;\nLcom/google/android/gms/ads/AdRequest;\nLcom/google/android/gms/ads/appopen/AppOpenAd$AppOpenAdLoadCallback;&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;,
+        &quot;static&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;4&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Block Native Ads&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lcom/google/android/gms/ads/AdLoader;&quot;,
+      &quot;method&quot;: &quot;loadAd&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Lcom/google/android/gms/ads/AdRequest;&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;1&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Block Native Batch Ads&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lcom/google/android/gms/ads/AdLoader;&quot;,
+      &quot;method&quot;: &quot;loadAds&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Lcom/google/android/gms/ads/AdRequest;\nI&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;2&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
+    },
+    {
+      &quot;name&quot;: &quot;Remove Banner Layout Space&quot;,
+      &quot;lookup&quot;: &quot;EXACT&quot;,
+      &quot;owner&quot;: &quot;Lˑﹶ/ʻ;&quot;,
+      &quot;method&quot;: &quot;ʻ&quot;,
+      &quot;needle&quot;: &quot;&quot;,
+      &quot;parameters&quot;: &quot;Lʻʾ/ᵎ;\nLcom/google/android/gms/ads/AdSize;\nLˎˎ/ـ;\nI&quot;,
+      &quot;matchParameters&quot;: true,
+      &quot;consecutive&quot;: false,
+      &quot;returnType&quot;: &quot;V&quot;,
+      &quot;flags&quot;: [
+        &quot;public&quot;,
+        &quot;static&quot;
+      ],
+      &quot;selection&quot;: &quot;ALL&quot;,
+      &quot;index&quot;: &quot;&quot;,
+      &quot;action&quot;: &quot;SKIP&quot;,
+      &quot;value&quot;: &quot;&quot;,
+      &quot;count&quot;: &quot;4&quot;,
+      &quot;opcodes&quot;: &quot;&quot;
     }
   ]
 }</code></pre>
-      <p style="margin-top:18px"><a class="button" href="examples/codedigest-2.0.0-text.json" download>Download example JSON</a></p>
-      <div class="callout"><strong>What was observed:</strong> “View on GitHub” and “Contact on Telegram” changed to “Umbra hook active” on the About screen. The same helper has another call site, so another label may also change. This verifies this exact rule and action on this build; it does not verify DexKit or every other action.</div>
+      <p style="margin-top:18px"><a class="button" href="examples/dark-tunnel-1.0.26.json" download>Download example JSON</a></p>
+      <div class="callout"><strong>Why the action is SKIP:</strong> These methods return <code>void</code>, so Umbra's native format represents the original <code>RETURN_NULL</code> behavior as <code>SKIP</code>. Prior testing reported this set working on Dark Tunnel 1.0.26. The current general runtime and other app versions still require device verification; skipping a method also suppresses its normal callbacks and side effects.</div>
       <h3>Fields at a glance</h3>
       <div class="table-wrap"><table>
         <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
