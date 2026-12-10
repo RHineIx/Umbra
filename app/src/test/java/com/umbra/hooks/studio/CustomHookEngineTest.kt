@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
+import java.io.File
 
 class CustomHookEngineTest {
     class Target {
@@ -64,6 +66,26 @@ class CustomHookEngineTest {
         assertTrue(rule.copy(returnType = "").problem() != null)
         assertTrue(rule.copy(consecutive = true).problem() != null)
         assertEquals(null, rule.copy(lookup = Lookup.SIGNATURE, parameters = "", count = "0").problem())
+    }
+
+    @Test fun signatureWildcardPreservesKnownParameterPositions() {
+        val rule = HookRule(name = "Ad layout", lookup = Lookup.SIGNATURE,
+            returnType = "Ljava/lang/String;", parameters = "*\nLjava/lang/String;",
+            matchParameters = true, count = "2", action = Action.NULL)
+        assertEquals(null, rule.problem())
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        assertTrue(engine.matches(rule, pair))
+        assertFalse(engine.matches(rule.copy(parameters = "Ljava/lang/String;\n*"), pair))
+    }
+
+    @Test fun adaptiveDarkTunnelFileImports() {
+        val path = listOf(File("docs/examples/dark-tunnel-adaptive.json"),
+            File("../docs/examples/dark-tunnel-adaptive.json")).first(File::isFile)
+        val config = HookConfig.parse(JSONObject(path.readText()))
+        assertEquals(listOf("net.darktunnel.app"), config.targets())
+        assertEquals(6, config.rules.size)
+        assertEquals(Lookup.SIGNATURE, config.rules.last().lookup)
+        assertEquals(Selection.UNIQUE, config.rules.last().selection)
     }
 
     @Test fun afterActionChecksResultCompatibility() {

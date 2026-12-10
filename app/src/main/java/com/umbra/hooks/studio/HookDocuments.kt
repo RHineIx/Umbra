@@ -73,7 +73,8 @@ internal data class HookRule(
         if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && count.isNotBlank() && count.toIntOrNull() != parameters.lineSequence().count(String::isNotBlank))
             return "Parameter count conflicts with the signature."
         if (selection == Selection.INDEX && (index.toIntOrNull() ?: -1) < 0) return "Enter a non-negative match index."
-        if (matchParameters && parameters.lineSequence().filter(String::isNotBlank).any { !validType(it.trim(), false) })
+        if (matchParameters && parameters.lineSequence().filter(String::isNotBlank).any {
+                it.trim() != "*" && !validType(it.trim(), false) })
             return "Use one Java type or JVM descriptor per line."
         if (matchParameters && consecutive && parameters.isBlank()) return "Enter at least one consecutive parameter type."
         if (flags.count { it in setOf("public", "protected", "private") } > 1) return "Choose only one visibility."

@@ -166,8 +166,9 @@ internal class CustomHookEngine {
             val wanted = rule.parameters.lines().map(String::trim).filter(String::isNotEmpty).map(::typeName)
             val actual = method.parameterTypes.map { it.name }
             if (rule.consecutive) {
-                if (actual.windowed(wanted.size).none { it == wanted }) return false
-            } else if (actual != wanted) return false
+                if (actual.windowed(wanted.size).none { window ->
+                        window.indices.all { wanted[it] == "*" || wanted[it] == window[it] } }) return false
+            } else if (actual.size != wanted.size || actual.indices.any { wanted[it] != "*" && actual[it] != wanted[it] }) return false
         }
         return true
     }

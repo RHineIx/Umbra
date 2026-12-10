@@ -183,7 +183,8 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                         }
                         }
                         Field("Parameter types · one per line", rule.parameters, { change(rule.copy(parameters = it)) }, true)
-                        if (rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) Caption("For no parameters, leave this empty and set parameter count to 0.")
+                        if (rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO))
+                            Caption("Use * for one unknown type at a fixed position. For no parameters, leave this empty and set parameter count to 0. Start with Unique match.")
                     }
                     Field("Parameter count (optional)", rule.count, { change(rule.copy(count = it)) })
                     Field("Opcodes · one per line (optional)", rule.opcodes, { change(rule.copy(opcodes = it)) }, true)

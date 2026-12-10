@@ -2,6 +2,8 @@ package com.umbra.hooks.studio
 
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.MethodData
+import org.luckypray.dexkit.query.matchers.ParameterMatcher
+import org.luckypray.dexkit.query.matchers.ParametersMatcher
 import java.lang.reflect.Modifier
 
 /** Shared DexKit search for runtime installation and the read-only rule preview. */
@@ -17,7 +19,15 @@ internal object RuleSearch {
             Lookup.SIGNATURE -> dex.findMethod {
                 matcher {
                     returnType(typeName(rule.returnType))
-                    paramTypes(rule.parameters.lines().map(String::trim).filter(String::isNotEmpty).map(::typeName))
+                    val types = rule.parameters.lines().map(String::trim).filter(String::isNotEmpty)
+                    if ("*" in types) {
+                        params(ParametersMatcher().apply {
+                            count(types.size)
+                            types.forEach { value ->
+                                add(if (value == "*") ParameterMatcher() else ParameterMatcher().type(typeName(value)))
+                            }
+                        })
+                    } else paramTypes(types.map(::typeName))
                 }
             }
             Lookup.AUTO -> error("AUTO is a search chain, not a search step")
@@ -37,8 +47,9 @@ internal object RuleSearch {
             val wanted = rule.parameters.lines().map(String::trim).filter(String::isNotEmpty).map(::typeName)
             val actual = method.paramTypeNames.map(::typeName)
             if (rule.consecutive) {
-                if (wanted.isEmpty() || actual.windowed(wanted.size).none { it == wanted }) return false
-            } else if (actual != wanted) return false
+                if (wanted.isEmpty() || actual.windowed(wanted.size).none { window ->
+                        window.indices.all { wanted[it] == "*" || wanted[it] == window[it] } }) return false
+            } else if (actual.size != wanted.size || actual.indices.any { wanted[it] != "*" && actual[it] != wanted[it] }) return false
         }
         return true
     }

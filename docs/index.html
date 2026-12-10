@@ -373,7 +373,7 @@
       </div>
 
       <p class="note" style="margin-top:26px">Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, and <code>V</code>. For exact rules, specifying every parameter is usually safer than matching by method name alone.</p>
-      <p class="note">For the Dark Tunnel banner-space rule, choose <code>SIGNATURE</code> with return type <code>V</code> and the complete ordered parameter list when its obfuscated class name changes. Choose <code>AUTO</code> only when you also have an exact class and method plus a distinctive text literal. In JSON these modes use <code>"lookup":"SIGNATURE"</code> or <code>"lookup":"AUTO"</code> while keeping the schema version at 1.</p>
+      <p class="note">For the Dark Tunnel banner-space rule, choose <code>SIGNATURE</code> with return type <code>V</code> and the complete ordered parameter list when its obfuscated class name changes. Version 3.11.1 accepts <code>*</code> for an unknown parameter type in that list, while preserving its position. Choose <code>AUTO</code> only when you also have an exact class and method plus a distinctive text literal. In JSON these modes use <code>"lookup":"SIGNATURE"</code> or <code>"lookup":"AUTO"</code> while keeping the schema version at 1.</p>
 
       <div class="callout warn">
         <p><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method can leave an entire screen blank. Start with a reversible argument or return value change, and test one rule at a time.</p>
@@ -404,6 +404,7 @@
       <p class="sec-label">04 · Portable format</p>
       <h2>Preview a complete configuration</h2>
       <p class="intro">This six-rule Umbra configuration targets the ad-loading methods identified in Dark Tunnel 1.0.26. The final rule uses an obfuscated class and is especially version-sensitive. Import it as a draft, review every rule, and test it only against the intended build.</p>
+      <p><a href="examples/dark-tunnel-adaptive.json" download>Download the adaptive Dark Tunnel configuration</a> for Umbra 3.11.1 or newer. Its banner-space rule matches stable parameter positions with <code>*</code> for obfuscated types and requires one unique result. Future app updates still need preview and runtime verification.</p>
 
       <div class="json-box">
         <div class="json-head">
