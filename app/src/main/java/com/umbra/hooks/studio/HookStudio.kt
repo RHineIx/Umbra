@@ -20,6 +20,14 @@ import com.umbra.hooks.R
 import org.json.JSONObject
 
 @Composable
+internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(label)
+    }
+}
+
+@Composable
 internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
@@ -51,11 +59,13 @@ internal fun Confirm(title: String, body: String, action: String, close: () -> U
         confirmButton = { TextButton(onClick = accept) { Text(action) } })
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val config = model.draft
     val rule = model.rule
+    var scopePicker by rememberSaveable { mutableStateOf(false) }
     var discard by rememberSaveable { mutableStateOf(false) }
     val back = {
         when {
@@ -76,20 +86,33 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
         snack.showSnackbar(msg)
         model.message = null
     }
-    Scaffold(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentWindowInsets = WindowInsets(0),
+    Scaffold(modifier = Modifier.fillMaxSize().imePadding(), contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = back) { Icon(painterResource(R.drawable.ic_arrow_back), "Back") }
-                Column(Modifier.weight(1f)) {
-                    Caption("Umbra")
-                    Text(when {
-                        rule != null -> if (model.ruleIndex < 0) "New rule" else "Edit rule"
-                        config != null -> "Configuration"
-                        else -> "Custom hooks"
-                    }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                }
-                if (model.busy) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(when {
+                            rule != null -> if (model.ruleIndex < 0) "New rule" else "Edit rule"
+                            config != null -> if (model.configs.any { it.id == config.id }) "Edit configuration" else "New configuration"
+                            else -> "Custom hooks"
+                        }, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = back, enabled = !model.busy) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), "Back")
+                        }
+                    },
+                    actions = {
+                        if (config == null) TextButton(enabled = model.loaded && !model.busy, onClick = {
+                            scopePicker = true
+                            model.readPackages()
+                        }) { IconLabel(R.drawable.tb_apps, "App scope") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                )
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -107,17 +130,18 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
             }
         }
     }
+    if (scopePicker) ScopePicker(model) { scopePicker = false }
     if (discard) Confirm("Discard changes?", "Your last saved version will be kept.", "Discard", { discard = false }) {
         discard = false
         if (model.rule != null) model.rule = null else model.closeDraft()
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var query by rememberSaveable { mutableStateOf("") }
-    var scopePicker by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -129,12 +153,11 @@ private fun LibraryPage(model: StudioLibrary) {
         exporting = null
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Library", "Sources").forEach { label ->
-                FilterChip(selected = tab == label, onClick = { tab = label }, label = { Text(label) })
+        val tabs = listOf("Library", "Sources")
+        PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0)) {
+            tabs.forEach { label ->
+                Tab(selected = tab == label, onClick = { tab = label }, text = { Text(label) })
             }
-            Spacer(Modifier.weight(1f))
-            TextButton(enabled = !model.busy, onClick = { scopePicker = true; model.readPackages() }) { Text("App scope") }
         }
         if (tab == "Sources") SourcesPage(model)
         else {
@@ -142,8 +165,8 @@ private fun LibraryPage(model: StudioLibrary) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !model.busy, onClick = { model.edit(HookConfig()) }) { Text("Create config") }
-                        OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Import JSON") }
+                        Button(enabled = !model.busy, onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, "Create config") }
+                        OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
                     }
                 }
                 if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
@@ -159,7 +182,7 @@ private fun LibraryPage(model: StudioLibrary) {
                                 Caption("${item.rules.size} rules")
                             }
                             Box {
-                                TextButton(onClick = { menu = item.id }) { Text("More") }
+                                IconButton(onClick = { menu = item.id }) { Icon(painterResource(R.drawable.tb_dots_vertical), "More options for ${item.name}") }
                                 DropdownMenu(expanded = menu == item.id, onDismissRequest = { menu = null }) {
                                     DropdownMenuItem(text = { Text("View or edit JSON") }, onClick = { menu = null; jsonId = item.id })
                                     DropdownMenuItem(text = { Text("Export JSON") }, onClick = {
@@ -177,7 +200,6 @@ private fun LibraryPage(model: StudioLibrary) {
             }
         }
     }
-    if (scopePicker) ScopePicker(model) { scopePicker = false }
     model.configs.find { it.id == deleting }?.let { item ->
         Confirm("Delete configuration?", item.name, "Delete", { deleting = null }) { deleting = null; model.remove(item) }
     }
@@ -199,7 +221,7 @@ private fun LibraryPage(model: StudioLibrary) {
 
 @Composable
 private fun SourcesPage(model: StudioLibrary) {
-    var address by rememberSaveable { mutableStateOf("https://xviphook.github.io/provider.json") }
+    var address by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var remove by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

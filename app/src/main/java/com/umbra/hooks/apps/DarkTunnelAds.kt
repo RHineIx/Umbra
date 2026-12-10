@@ -1,6 +1,7 @@
 package com.umbra.hooks.apps
 
-import android.util.Log
+import com.umbra.hooks.studio.StudioDiagnostics
+import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.core.ApkDigest
 import com.umbra.hooks.studio.AdRule
 import com.umbra.hooks.studio.DARK_TUNNEL_BASE_SHA256
@@ -18,8 +19,14 @@ internal class DarkTunnelAds {
     fun install(module: XposedModule, target: XposedModuleInterface.PackageReadyParam) {
         val selection = PrefsManager.getHookInt(module, DARK_TUNNEL_SELECTION, 0)
         if (selection == 0) return
+        val packageName = target.packageName
+        val diagnostics = StudioDiagnostics(PrefsManager.getHookInt(module, Constants.KEY_GLOBAL_LOGS, 0) == 1) { level, event ->
+            module.log(level, StudioDiagnostics.TAG, "[$packageName] $event")
+        }
+        val requested = AdRule.entries.count { selection and it.bit != 0 }
+        diagnostics.info("Preparing $requested selected rules.")
         if (ApkDigest.sha256(File(target.applicationInfo.sourceDir)) != DARK_TUNNEL_BASE_SHA256) {
-            module.log(Log.WARN, TAG, "Skipped: base APK differs from the verified 1.0.26 build.")
+            diagnostics.warning("Skipped all selected rules: base APK differs from the verified 1.0.26 build.")
             return
         }
         val loader = target.classLoader
@@ -31,20 +38,23 @@ internal class DarkTunnelAds {
                 val method = resolve(rule.owner).getDeclaredMethod(rule.method, *rule.params.map(::resolve).toTypedArray())
                 check(method.returnType == Void.TYPE && Modifier.isPublic(method.modifiers) &&
                     Modifier.isStatic(method.modifiers) == rule.static)
-                handles += module.hook(method).intercept { null }
-                module.log(Log.INFO, TAG, "Installed: ${rule.title}")
+                val firstUse = diagnostics.firstUse(rule.title)
+                handles += module.hook(method).intercept {
+                    firstUse?.invoke()
+                    null
+                }
+                diagnostics.info("Installed: ${rule.title}")
             } catch (e: Exception) {
-                module.log(Log.WARN, TAG, "Skipped: ${rule.title}", e)
+                diagnostics.warning("Skipped ${rule.title}: ${e.javaClass.simpleName}")
             } catch (e: LinkageError) {
-                module.log(Log.WARN, TAG, "Unavailable: ${rule.title}", e)
+                diagnostics.warning("Unavailable ${rule.title}: ${e.javaClass.simpleName}")
             }
         }
+        diagnostics.info("Installed ${handles.size}/$requested selected rules.")
     }
 
     fun detach() {
         handles.forEach { runCatching { it.unhook() } }
         handles.clear()
     }
-
-    companion object { private const val TAG = "Umbra-DarkTunnel" }
 }

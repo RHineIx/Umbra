@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.umbra.hooks.R
+import androidx.compose.ui.res.painterResource
 import android.content.pm.PackageManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -43,7 +45,7 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
                     Box(Modifier.weight(1f)) { StudioTitle("Rules (${config.rules.size})") }
                     FilledTonalButton(enabled = config.rules.size < 256 && !model.busy, onClick = {
                         model.ruleIndex = -1; model.rule = HookRule()
-                    }) { Text("Add rule") }
+                    }) { IconLabel(R.drawable.tb_plus, "Add rule") }
                 }
             }
             if (config.rules.isEmpty()) item { Caption("Add a rule to describe a method and its intended action.") }
@@ -184,7 +186,21 @@ internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> 
             }
             StudioCard {
                 StudioTitle("Action")
-                Choices(Action.entries.filter(rule::allows), rule.action, { it.label }) { change(rule.copy(action = it, value = "")) }
+                var choosing by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(rule.action.label, Modifier.weight(1f))
+                        Icon(painterResource(R.drawable.tb_chevron_down), null, Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        Action.entries.filter(rule::allows).forEach { action ->
+                            DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                                if (action != rule.action) change(rule.copy(action = action, value = ""))
+                                choosing = false
+                            })
+                        }
+                    }
+                }
                 if (!rule.allows(rule.action)) Caption("Select an action compatible with the return type.")
                 if (rule.action in setOf(Action.INT, Action.LONG, Action.TEXT)) Field("Value", rule.value, { change(rule.copy(value = it)) })
                 if (rule.action == Action.FIELDS) Field("Static fields · name=true or name=false per line", rule.value, { change(rule.copy(value = it)) }, true)
@@ -193,7 +209,7 @@ internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> 
         }
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             if (validate) rule.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(modifier = Modifier.fillMaxWidth(), onClick = { validate = true; if (rule.problem() == null) save() }) { Text("Save rule") }
+            Button(modifier = Modifier.fillMaxWidth(), onClick = { validate = true; if (rule.problem() == null) save() }) { IconLabel(R.drawable.tb_device_floppy, "Save rule") }
         }
     }
 }

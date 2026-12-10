@@ -57,8 +57,9 @@
     <string name="title_showly">Showly</string>
     <string name="desc_showly_features">Premium unlock &amp; Sync bypass.</string>
     
+    <string name="logs_save_failed">Could not save the log setting. Tap to retry.</string>
     <string name="title_lsp_logs">LSP Logs</string>
-    <string name="desc_enable_logs">Enable Module Logs</string>
+    <string name="desc_enable_logs">Write diagnostics to LSPosed. Restart target apps after changing this setting.</string>
 
     <string name="title_hide_icon">Hide Launcher Icon</string>
     <string name="desc_hide_icon">Remove app icon from app drawer</string>

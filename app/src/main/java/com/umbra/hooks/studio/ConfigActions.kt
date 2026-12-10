@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import com.umbra.hooks.R
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,7 @@ internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
         }
         if (item.selected && !active && !pending)
             TextButton(enabled = !model.busy, onClick = { model.enable(item, false) }) { Text("Disable") }
-        TextButton(enabled = !model.busy, onClick = { model.edit(item) }) { Text("Edit rules") }
+        TextButton(enabled = !model.busy, onClick = { model.edit(item) }) { IconLabel(R.drawable.tb_pencil, "Edit rules") }
     }
 }
 

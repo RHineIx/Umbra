@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.util.Log
 import com.umbra.hooks.apps.GooglePlayHook
 import com.umbra.hooks.apps.DarkTunnelAds
+import com.umbra.hooks.studio.StudioDiagnostics
 import com.umbra.hooks.studio.DARK_TUNNEL
 import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
@@ -90,7 +91,8 @@ class MainHook : XposedModule() {
                     darkTunnelAds = ads
                 } catch (e: Exception) {
                     ads.detach()
-                    log(Log.ERROR, TAG, "Dark Tunnel initialization failed", e)
+                    if (PrefsManager.getHookInt(this, Constants.KEY_GLOBAL_LOGS, 0) == 1)
+                        log(Log.ERROR, StudioDiagnostics.TAG, "[$DARK_TUNNEL] Initialization failed: ${e.javaClass.simpleName}")
                 }
             }
             return

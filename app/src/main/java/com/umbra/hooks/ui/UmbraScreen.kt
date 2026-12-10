@@ -164,8 +164,8 @@ fun UmbraScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         elevation = CardDefaults.cardElevation(2.dp)
                     ) {
-                        SettingRow(R.string.title_lsp_logs, R.string.desc_enable_logs, state.logsEnabled,
-                            state.isServiceActive, onLogsChanged)
+                        SettingRow(R.string.title_lsp_logs, if (state.logSaveFailed) R.string.logs_save_failed else R.string.desc_enable_logs, state.logsEnabled,
+                            state.isServiceActive && !state.savingLogs, onLogsChanged)
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f))
                         SettingRow(R.string.title_hide_icon, R.string.desc_hide_icon, state.isIconHidden,
                             true, onHideIconChanged)
@@ -214,6 +214,9 @@ fun UmbraScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.tb_adjustments_horizontal), null,
+                        Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Custom hooks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Text("Create rules and manage configurations", style = MaterialTheme.typography.bodySmall,

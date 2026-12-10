@@ -196,12 +196,6 @@ abstract class BaseDynamicHook : AppHook {
 
     private fun discover(context: Context, prefs: SharedPreferences, key: String?) {
         if (detached || Thread.currentThread().isInterrupted) return
-        try {
-            System.loadLibrary("dexkit")
-        } catch (_: UnsatisfiedLinkError) {
-            System.load(File(xposedModule.moduleApplicationInfo.nativeLibraryDir, "libdexkit.so").absolutePath)
-        }
-        if (detached || Thread.currentThread().isInterrupted) return
         // Existing adapters write discovery candidates through SharedPreferences.
         // Isolate those writes from the persistent cache until this generation
         // has completed the scan and is still active. An old cancelled worker
@@ -210,12 +204,8 @@ abstract class BaseDynamicHook : AppHook {
         val staging = context.getSharedPreferences(stagingName, Context.MODE_PRIVATE)
         try {
             val count = attempt {
-                val bridge = if (context.applicationInfo.splitSourceDirs.isNullOrEmpty()) {
-                    DexKitBridge.create(context.applicationInfo.sourceDir)
-                } else {
-                    DexKitBridge.create(targetClassLoader, true)
-                }
-                bridge.use {
+                if (detached || Thread.currentThread().isInterrupted) return@attempt
+                DexKitRuntime.open(xposedModule, context.applicationInfo, targetClassLoader).use {
                     if (!detached && !Thread.currentThread().isInterrupted) performSearchSynchronous(it, staging)
                 }
             }
@@ -224,7 +214,7 @@ abstract class BaseDynamicHook : AppHook {
                 val usable = count != null && hasCandidates(staging) && (count > 0 || mayDeferInstallation)
                 if (usable && key != null) publishCache(prefs, staging, key)
                 else prefs.edit().clear().apply()
-                if (!usable || count == null || count == 0) {
+                if (!usable || count == 0) {
                     logInfo("[DISCOVERY] No confirmed immediate installation; no success notification.")
                     return
                 }
