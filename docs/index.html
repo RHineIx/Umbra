@@ -349,6 +349,16 @@
           <dd>Uses DexKit to search methods in the named class that reference the supplied string.</dd>
           <dd><span class="best"><b>Best when</b> you know the class and a string used in one of its methods.</span></dd>
         </div>
+        <div>
+          <dt>DexKit signature</dt>
+          <dd>Searches by the complete ordered parameter types and return type, without requiring the class or method name.</dd>
+          <dd><span class="best"><b>Best when</b> names are obfuscated but the signature remains stable. Start with <code>UNIQUE</code>.</span></dd>
+        </div>
+        <div>
+          <dt>Exact → text → signature</dt>
+          <dd>Tries the named method, then a method referencing the supplied text, then the full signature. Each step applies the same filters and advances if selection is empty.</dd>
+          <dd><span class="best"><b>Best when</b> you have all three forms of evidence and want a fallback after an app update.</span></dd>
+        </div>
       </dl>
 
       <div class="cols">
@@ -363,6 +373,7 @@
       </div>
 
       <p class="note" style="margin-top:26px">Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, and <code>V</code>. For exact rules, specifying every parameter is usually safer than matching by method name alone.</p>
+      <p class="note">For the Dark Tunnel banner-space rule, choose <code>SIGNATURE</code> with return type <code>V</code> and the complete ordered parameter list when its obfuscated class name changes. Choose <code>AUTO</code> only when you also have an exact class and method plus a distinctive text literal. In JSON these modes use <code>"lookup":"SIGNATURE"</code> or <code>"lookup":"AUTO"</code> while keeping the schema version at 1.</p>
 
       <div class="callout warn">
         <p><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method can leave an entire screen blank. Start with a reversible argument or return value change, and test one rule at a time.</p>
@@ -381,6 +392,8 @@
         <div><dt><code>TEXT</code></dt><dd>Returns the text in <code>value</code> when the method’s return type accepts a String.</dd></div>
         <div><dt><code>FIELDS</code></dt><dd>Sets non-final static boolean fields on the method’s declaring class, then calls the original method. Use lines such as <code>enabled=true</code>.</dd></div>
         <div><dt><code>ARGUMENTS</code></dt><dd>Replaces indexed arguments, then calls the original method. Use a JSON object in <code>value</code>, for example <code>{"0":"Example text"}</code>.</dd></div>
+        <div><dt><code>BEFORE</code></dt><dd>Changes indexed arguments before calling the original method. The value format is the same as <code>ARGUMENTS</code>.</dd></div>
+        <div><dt><code>AFTER</code></dt><dd>Calls the original method, then replaces its result with a compatible JSON value. For an object, use a constructor specification such as <code>{"class":"android.util.Size","args":[0,0]}</code>. Constructor arguments support simple JSON values.</dd></div>
       </dl>
 
       <p class="note"><code>ARGUMENTS</code> supports simple JSON values compatible with the parameter type: booleans, supported numeric primitives and wrappers, one-character strings for <code>char</code>, strings, and null for references. Nested objects and arrays are not supported. The change applies to <em>every call</em> of the matched method; there is currently no condition such as “only when the old text equals X.”</p>
@@ -559,7 +572,7 @@
         </div>
         <div>
           <h3>Search and version changes</h3>
-          <p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. The custom-hook runtime does not currently keep a persistent DexKit result cache or pin rules to an APK version. Obfuscated names and match indexes can change after updates.</p>
+          <p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. Resolved methods are cached for the APK files and rule definition; a cache miss or invalid entry triggers a new search. Obfuscated names and match indexes can change after updates. A cache write failure is reported in LSP Logs.</p>
         </div>
       </div>
 
@@ -572,6 +585,7 @@
       <p class="sec-label">06 · Verification</p>
       <h2>Read the runtime evidence</h2>
       <p class="intro">Enable <strong>LSP Logs</strong> in Umbra, restart the target, and filter the LSPosed module log by <code>Umbra-CustomHooks</code>. The runtime logs rule names and method signatures, not argument values, return values, or the imported JSON document.</p>
+      <p>Use <strong>Try rule</strong> in the rule editor to scan an installed target APK before saving. The preview reports each search step and selected method descriptors. It does not install or execute a hook; verify behavior after enabling the configuration and restarting the target.</p>
 
       <dl class="rows">
         <div><dt><code>Configuration …</code></dt><dd>The selected configuration was read in the target process.</dd></div>

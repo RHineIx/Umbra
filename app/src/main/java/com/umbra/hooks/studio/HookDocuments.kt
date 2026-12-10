@@ -5,7 +5,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal enum class Lookup(val label: String) {
-    EXACT("Class & name"), TEXT("DexKit text"), CLASS_FIRST("Class → method")
+    EXACT("Class & name"), TEXT("DexKit text"), CLASS_FIRST("Class → method"),
+    SIGNATURE("DexKit signature"), AUTO("Exact → text → signature")
 }
 
 internal enum class Selection(val label: String) {
@@ -14,7 +15,8 @@ internal enum class Selection(val label: String) {
 
 internal enum class Action(val label: String) {
     SKIP("Skip void method"), NULL("Return null"), TRUE("Return true"), FALSE("Return false"),
-    INT("Return integer"), LONG("Return long"), TEXT("Return text"), FIELDS("Set static flags"), ARGUMENTS("Change arguments")
+    INT("Return integer"), LONG("Return long"), TEXT("Return text"), FIELDS("Set static flags"), ARGUMENTS("Change arguments"),
+    BEFORE("Before · change arguments"), AFTER("After · replace result")
 }
 
 private fun isIdentifier(name: String): Boolean {
@@ -54,16 +56,22 @@ internal data class HookRule(
         }
         if (action == Action.FIELDS && (value.isBlank() || value.lines().any { !Regex("""[A-Za-z_$][\w$]*=(true|false)""").matches(it.trim()) }))
             return "Enter one field=true or field=false assignment per line."
-        if (action == Action.ARGUMENTS) {
+        if (action == Action.ARGUMENTS || action == Action.BEFORE) {
             val args = runCatching { JSONObject(value) }.getOrNull() ?: return "Enter a JSON object of argument values."
             if (args.length() == 0 || args.keys().asSequence().any { key ->
                 (key.toIntOrNull() ?: -1) < 0 || (count.isNotEmpty() && key.toInt() >= count.toInt()) ||
                     args.get(key) is JSONObject || args.get(key) is JSONArray
             }) return "Use zero-based argument indexes and simple JSON values."
         }
-        if (lookup != Lookup.TEXT && !isClassName(normalizedClass)) return "Enter a valid class name or descriptor."
-        if (lookup == Lookup.EXACT && !isIdentifier(method.trim())) return "Enter a method name."
-        if (lookup != Lookup.EXACT && needle.isBlank()) return "Enter the text to match."
+        if (lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO) && !isClassName(normalizedClass))
+            return "Enter a valid class name or descriptor."
+        if (lookup in setOf(Lookup.EXACT, Lookup.AUTO) && !isIdentifier(method.trim())) return "Enter a method name."
+        if (lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO) && needle.isBlank()) return "Enter the text to match."
+        if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && (!matchParameters || consecutive ||
+                (parameters.isBlank() && count != "0") || returnType.isBlank()))
+            return "Signature search needs a return type and a complete parameter list. For no parameters, set count to 0."
+        if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && count.isNotBlank() && count.toIntOrNull() != parameters.lineSequence().count(String::isNotBlank))
+            return "Parameter count conflicts with the signature."
         if (selection == Selection.INDEX && (index.toIntOrNull() ?: -1) < 0) return "Enter a non-negative match index."
         if (matchParameters && parameters.lineSequence().filter(String::isNotBlank).any { !validType(it.trim(), false) })
             return "Use one Java type or JVM descriptor per line."
@@ -73,6 +81,7 @@ internal data class HookRule(
         if (!allows(action)) return "The selected action is incompatible with the return type."
         if (action == Action.INT && value.toIntOrNull() == null) return "Enter a 32-bit integer."
         if (action == Action.LONG && value.toLongOrNull() == null) return "Enter a 64-bit integer."
+        if (action == Action.AFTER && !validAfterValue(value)) return "Enter a JSON result value or a constructor object with class and args."
         return null
     }
 
@@ -80,7 +89,8 @@ internal data class HookRule(
         val type = returnType.trim()
         if (type.isEmpty()) return true
         return when (candidate) {
-            Action.FIELDS, Action.ARGUMENTS -> true
+            Action.FIELDS, Action.ARGUMENTS, Action.BEFORE -> true
+            Action.AFTER -> type !in setOf("void", "V")
             Action.SKIP -> type in setOf("void", "V")
             Action.NULL -> type !in primitives
             Action.TRUE, Action.FALSE -> type in setOf("boolean", "Z")
@@ -99,6 +109,13 @@ internal data class HookRule(
     companion object {
         val allowedFlags = listOf("public", "protected", "private", "static", "final")
         private val primitives = setOf("void","V","boolean","Z","int","I","long","J","short","S","byte","B","char","C","float","F","double","D")
+        private fun validAfterValue(input: String): Boolean = runCatching {
+            val wrapper = JSONObject("{\"result\":$input}")
+            val result = wrapper.get("result")
+            result !is JSONArray && (result !is JSONObject ||
+                (result.optString("class").isNotBlank() && result.optJSONArray("args") != null &&
+                    result.keys().asSequence().all { it == "class" || it == "args" }))
+        }.getOrDefault(false)
         private fun validType(input: String, allowVoid: Boolean): Boolean {
             val base = input.trimStart('[').replace(Regex("""(\[\])+$"""), "")
             if (base in setOf("V", "void")) return allowVoid && input == base

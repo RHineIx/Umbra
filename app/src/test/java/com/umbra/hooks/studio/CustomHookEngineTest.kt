@@ -53,4 +53,33 @@ class CustomHookEngineTest {
             throw AssertionError("Fractional value was accepted for an integer")
         } catch (_: IllegalArgumentException) { }
     }
+
+    @Test fun fallbackAndSignatureRulesRequireCompleteEvidence() {
+        val rule = HookRule(name = "Banner", lookup = Lookup.AUTO, owner = Target::class.java.name,
+            method = "work", needle = "banner", returnType = "Ljava/lang/String;",
+            parameters = "I", matchParameters = true, action = Action.NULL)
+        assertEquals(null, rule.problem())
+        assertEquals(listOf(Lookup.EXACT, Lookup.TEXT, Lookup.SIGNATURE), RuleSearch.steps(rule))
+        assertTrue(rule.copy(needle = "").problem() != null)
+        assertTrue(rule.copy(returnType = "").problem() != null)
+        assertTrue(rule.copy(consecutive = true).problem() != null)
+        assertEquals(null, rule.copy(lookup = Lookup.SIGNATURE, parameters = "", count = "0").problem())
+    }
+
+    @Test fun afterActionChecksResultCompatibility() {
+        val flag = Target::class.java.getDeclaredMethod("flag")
+        val nothing = Target::class.java.getDeclaredMethod("nothing")
+        assertEquals(null, HookRule(name = "After", owner = Target::class.java.name,
+            method = "flag", action = Action.AFTER, value = "false").problem())
+        engine.prepare(HookRule(action = Action.AFTER, value = "false"), flag)
+        try {
+            engine.prepare(HookRule(action = Action.AFTER, value = "null"), flag)
+            throw AssertionError("Null was accepted for a primitive result")
+        } catch (_: IllegalArgumentException) { }
+        assertFalse(HookRule(action = Action.AFTER, returnType = "V").allows(Action.AFTER))
+        try {
+            engine.prepare(HookRule(action = Action.AFTER, value = "true"), nothing)
+            throw AssertionError("After action was accepted for a void method")
+        } catch (_: IllegalArgumentException) { }
+    }
 }

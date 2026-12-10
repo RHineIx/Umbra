@@ -138,22 +138,31 @@ private fun <T> Choices(values: List<T>, current: T, label: (T) -> String, selec
 }
 
 @Composable
-internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> Unit) {
+internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule, change: (HookRule) -> Unit, save: () -> Unit) {
     var advanced by rememberSaveable { mutableStateOf(rule.returnType.isNotEmpty() || rule.matchParameters || rule.flags.isNotEmpty() ||
         rule.opcodes.isNotEmpty() || rule.count.isNotEmpty()) }
     var validate by rememberSaveable { mutableStateOf(false) }
+    var testTarget by rememberSaveable(config.id) { mutableStateOf(config.targets().firstOrNull().orEmpty()) }
+    var targetMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             StudioCard { Field("Rule name", rule.name, { change(rule.copy(name = it)) }) }
             StudioCard {
                 StudioTitle("Find method")
-                Choices(Lookup.entries, rule.lookup, { it.label }) { change(rule.copy(lookup = it)) }
-                if (rule.lookup != Lookup.TEXT) Field("Class name or descriptor", rule.owner, { change(rule.copy(owner = it)) })
-                if (rule.lookup == Lookup.EXACT) Field("Method name", rule.method, { change(rule.copy(method = it)) })
-                else Field("Text in method", rule.needle, { change(rule.copy(needle = it)) })
+                Choices(Lookup.entries, rule.lookup, { it.label }) {
+                    change(rule.copy(lookup = it,
+                        matchParameters = if (it in setOf(Lookup.SIGNATURE, Lookup.AUTO)) true else rule.matchParameters,
+                        consecutive = if (it in setOf(Lookup.SIGNATURE, Lookup.AUTO)) false else rule.consecutive))
+                }
+                if (rule.lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO))
+                    Field("Class name or descriptor", rule.owner, { change(rule.copy(owner = it)) })
+                if (rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO)) Field("Method name", rule.method, { change(rule.copy(method = it)) })
+                if (rule.lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO))
+                    Field("Text in method", rule.needle, { change(rule.copy(needle = it)) })
+                if (rule.lookup == Lookup.AUTO) Caption("Tries exact first, then text, then the full signature. Each step must have one selected match before the next is skipped.")
                 TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced matching" else "Advanced matching") }
-                if (advanced) {
-                    Field("Return type (optional)", rule.returnType, { change(rule.copy(returnType = it)) })
+                if (advanced || rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) {
+                    Field(if (rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) "Return type" else "Return type (optional)", rule.returnType, { change(rule.copy(returnType = it)) })
                     Caption("Access flags")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         HookRule.allowedFlags.forEach { flag ->
@@ -163,15 +172,18 @@ internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> 
                             }, label = { Text(flag) })
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rule.lookup !in setOf(Lookup.SIGNATURE, Lookup.AUTO)) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Match parameter types", Modifier.weight(1f))
                         Switch(rule.matchParameters, { change(rule.copy(matchParameters = it)) })
                     }
-                    if (rule.matchParameters) {
+                    if (rule.matchParameters || rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) {
+                        if (rule.lookup !in setOf(Lookup.SIGNATURE, Lookup.AUTO)) {
                         Choices(listOf(false,true), rule.consecutive, { if (it) "Consecutive types" else "Full signature" }) {
                             change(rule.copy(consecutive = it))
                         }
+                        }
                         Field("Parameter types · one per line", rule.parameters, { change(rule.copy(parameters = it)) }, true)
+                        if (rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) Caption("For no parameters, leave this empty and set parameter count to 0.")
                     }
                     Field("Parameter count (optional)", rule.count, { change(rule.copy(count = it)) })
                     Field("Opcodes · one per line (optional)", rule.opcodes, { change(rule.copy(opcodes = it)) }, true)
@@ -191,7 +203,7 @@ internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> 
                         Icon(painterResource(R.drawable.tb_chevron_down), null, Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                        Action.entries.filter(rule::allows).forEach { action ->
+                        Action.entries.filter { rule.allows(it) && (it != Action.ARGUMENTS || rule.action == Action.ARGUMENTS) }.forEach { action ->
                             DropdownMenuItem(text = { Text(action.label) }, onClick = {
                                 if (action != rule.action) change(rule.copy(action = action, value = ""))
                                 choosing = false
@@ -203,11 +215,44 @@ internal fun RuleEditor(rule: HookRule, change: (HookRule) -> Unit, save: () -> 
                 if (rule.action in setOf(Action.INT, Action.LONG, Action.TEXT)) Field("Value", rule.value, { change(rule.copy(value = it)) })
                 if (rule.action == Action.FIELDS) Field("Static fields · name=true or name=false per line", rule.value, { change(rule.copy(value = it)) }, true)
                 if (rule.action == Action.ARGUMENTS) Field("Arguments · JSON object keyed by index", rule.value, { change(rule.copy(value = it)) }, true)
+                if (rule.action == Action.BEFORE) Field("Arguments before original call · JSON object keyed by index", rule.value, { change(rule.copy(value = it)) }, true)
+                if (rule.action == Action.AFTER) {
+                    Caption("Calls the original method, then replaces its result. Enter a JSON value. For an object, use {\"class\":\"android.util.Size\",\"args\":[0,0]}.")
+                    Field("Replacement result · JSON", rule.value, { change(rule.copy(value = it)) }, true)
+                }
             }
         }
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             if (validate) rule.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (config.targets().isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        TextButton(onClick = { targetMenu = true }) { Text("Test in: $testTarget") }
+                        DropdownMenu(expanded = targetMenu, onDismissRequest = { targetMenu = false }) {
+                            config.targets().forEach { pkg -> DropdownMenuItem(text = { Text(pkg) }, onClick = { testTarget = pkg; targetMenu = false }) }
+                        }
+                    }
+                    OutlinedButton(enabled = !model.busy && testTarget.isNotBlank(), onClick = {
+                        validate = true
+                        if (rule.problem() == null) model.testRule(testTarget, rule)
+                    }) { Text("Try rule") }
+                }
+            }
             Button(modifier = Modifier.fillMaxWidth(), onClick = { validate = true; if (rule.problem() == null) save() }) { IconLabel(R.drawable.tb_device_floppy, "Save rule") }
         }
+    }
+    model.testReport?.let { report ->
+        AlertDialog(onDismissRequest = model::dismissTest, title = { Text("Rule preview · ${report.app}") },
+            text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Caption("Installed version: ${report.version}. Preview scans the APK and does not install a hook.")
+                report.steps.forEach { Text(it) }
+                HorizontalDivider()
+                if (report.selected.isEmpty()) Caption("No methods selected. Refine the matcher or selection.")
+                else { StudioTitle("Selected methods"); report.selected.forEach { Text(it, style = MaterialTheme.typography.bodySmall) } }
+                if (report.matches.isNotEmpty()) {
+                    StudioTitle("Matched methods")
+                    report.matches.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            } }, confirmButton = { TextButton(onClick = model::dismissTest) { Text("Done") } })
     }
 }

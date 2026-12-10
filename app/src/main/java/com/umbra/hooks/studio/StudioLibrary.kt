@@ -24,8 +24,12 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import org.luckypray.dexkit.DexKitBridge
+import dalvik.system.PathClassLoader
 
 internal data class CatalogEntry(val name: String, val version: String, val packages: List<String>, val url: String)
+internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
+    val matches: List<String>, val selected: List<String>)
 internal data class Catalog(val url: String, val name: String, val entries: List<CatalogEntry>, val document: JSONObject) {
     companion object {
         fun read(url: String, document: JSONObject): Catalog {
@@ -86,6 +90,8 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     var rule by mutableStateOf<HookRule?>(null)
     var ruleIndex = -1
     var packages by mutableStateOf(emptyList<Pair<String, String>>())
+        private set
+    var testReport by mutableStateOf<RuleTestReport?>(null)
         private set
 
     private var framework: XposedService? = null
@@ -323,6 +329,41 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
                 .distinctBy { it.second }.sortedBy { it.first.lowercase() }
+        }
+    }
+
+    fun dismissTest() { testReport = null }
+
+    fun testRule(packageName: String, candidate: HookRule) = work {
+        candidate.problem()?.let { throw IllegalArgumentException(it) }
+        testReport = withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val pm = app.packageManager
+            val info = pm.getPackageInfo(packageName, 0)
+            val targetApp = requireNotNull(info.applicationInfo) { "Target APK is unavailable." }
+            val paths = listOf(targetApp.sourceDir) + targetApp.splitSourceDirs.orEmpty()
+            val loader = PathClassLoader(paths.joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(loader, true).use { dex ->
+                val steps = mutableListOf<String>()
+                val matches = mutableListOf<String>()
+                var selected = emptyList<String>()
+                for (step in RuleSearch.steps(candidate)) {
+                    try {
+                        val methods = RuleSearch.find(dex, candidate, step)
+                        val picked = RuleSearch.select(candidate, methods)
+                        steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
+                        matches += methods.map { "${step.name}: ${it.descriptor}" }
+                        if (picked.isNotEmpty()) {
+                            selected = picked.map { it.descriptor }
+                            break
+                        }
+                    } catch (error: Exception) {
+                        steps += "${step.label}: ${error.localizedMessage ?: error.javaClass.simpleName}"
+                    }
+                }
+                RuleTestReport(packageName, info.versionName ?: "Installed", steps, matches, selected)
+            }
         }
     }
 }

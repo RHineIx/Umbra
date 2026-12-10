@@ -146,7 +146,7 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
                     !model.loaded -> Unit
                     currentPage == 2 -> model.rule?.let { currentRule ->
                         model.draft?.let { currentConfig ->
-                            RuleEditor(currentRule, { model.rule = it }) {
+                            RuleEditor(model, currentConfig, currentRule, { model.rule = it }) {
                                 val rules = currentConfig.rules.toMutableList()
                                 if (model.ruleIndex < 0) rules.add(currentRule) else rules[model.ruleIndex] = currentRule
                                 model.draft = currentConfig.copy(rules = rules)
