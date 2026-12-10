@@ -4,7 +4,7 @@ A lightweight Xposed module for tweaking Android apps. Uses DexKit to keep hooks
 
 ## Features
 
-- **Custom hooks** — Create, import and export configurations. Request app scope from the library. Runtime support currently covers the verified Dark Tunnel 1.0.26 ad rules. Catalogs are optional and use a URL you supply.
+- **Custom hooks** — Create, import and export configurations for apps in scope. The runtime installs exact method rules and DexKit text rules with typed actions. Catalogs are optional and use a URL you supply. Restart a target app after changing its rules.
 - **Gboard** — Custom clipboard limits, retention and spacebar icons.
 - **Google Play** — Account switching for in-app purchases.
 - **Pydroid 3** — App tweaks.
@@ -23,6 +23,6 @@ A lightweight Xposed module for tweaking Android apps. Uses DexKit to keep hooks
 2. Enable Umbra and select the required app scopes.
 3. Restart the target apps.
 
-For custom hook diagnostics, enable **LSP Logs** in Umbra, restart the target app and filter the LSPosed module log by `Umbra-CustomHooks`. Installation and first use are recorded separately.
+For custom hook diagnostics, enable **LSP Logs** in Umbra, restart the target app and filter the LSPosed module log by `Umbra-CustomHooks`. Matching, skipped rules, installation and first use are recorded separately. The library shows whether a configuration is synced to LSPosed; actual installation is reported in the log after the target starts.
 
 Built with Kotlin, Compose, libxposed and DexKit.

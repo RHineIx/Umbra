@@ -11,12 +11,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.umbra.hooks.studio.HookStudio
 import com.umbra.hooks.studio.StudioLibrary
 import com.umbra.hooks.ui.MainViewModel
@@ -68,12 +77,7 @@ class MainActivity : ComponentActivity() {
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
             UmbraTheme {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
-                val pages = rememberSaveableStateHolder()
-                if (showStudio) {
-                    HookStudio(studio) { showStudio = false }
-                    return@UmbraTheme
-                }
-                pages.SaveableStateProvider("home") {
+                Box(Modifier.fillMaxSize()) {
                     UmbraScreen(
                         onStudioClick = { showStudio = true },
                         state = state,
@@ -116,6 +120,14 @@ class MainActivity : ComponentActivity() {
                             canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardSpacebarSettings(xposedService, settings))
                         },
                     )
+                    AnimatedVisibility(
+                        visible = showStudio,
+                        enter = slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(120)),
+                        exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(120)),
+                        label = "Custom hooks entrance",
+                    ) {
+                        HookStudio(studio) { showStudio = false }
+                    }
                 }
             }
         }

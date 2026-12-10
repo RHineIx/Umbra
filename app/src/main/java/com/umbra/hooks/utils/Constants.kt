@@ -4,6 +4,7 @@ object Constants {
     const val PREFS_FILE = "umbra_settings"
 
     const val KEY_GLOBAL_LOGS = "global_logs_enabled"
+    const val KEY_CUSTOM_HOOKS_CONFIG = "custom_hooks_config_v1"
     const val KEY_GBOARD_CLIPBOARD_LIMIT = "gboard_clipboard_limit"
     const val KEY_GBOARD_CLIPBOARD_RETENTION_DAYS = "gboard_clipboard_retention_days"
     const val KEY_GBOARD_SPACEBAR_ENABLED = "gboard_spacebar_icon_enabled"

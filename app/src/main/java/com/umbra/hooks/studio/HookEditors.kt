@@ -66,9 +66,8 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
             if (model.awaiting == config.id) Caption("Approve the scope request in LSPosed to continue.")
             if (showProblem) config.problem()?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val supported = config.runtimeMask() != 0
-                if (!config.selected || !supported) OutlinedButton(enabled = !model.busy, onClick = { save(false) }) { Text("Save") }
-                if (supported) Button(enabled = !model.busy && model.connected, onClick = { save(true) }) {
+                if (!config.selected) OutlinedButton(enabled = !model.busy, onClick = { save(false) }) { Text("Save") }
+                Button(enabled = !model.busy && model.connected, onClick = { save(true) }) {
                     Text(if (config.selected) "Save changes" else "Save & enable")
                 }
                 if (model.awaiting == config.id) TextButton(onClick = model::cancelRequest) { Text("Cancel request") }
@@ -101,9 +100,8 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
 }
 
 private fun ruleStatus(config: HookConfig, rule: HookRule): String =
-    if (DARK_TUNNEL in config.targets() && AdRule.identify(rule) != null)
-        "Signature verified in Dark Tunnel 1.0.26 · device execution unconfirmed"
-    else "Editor only · no runtime adapter"
+    if (config.selected) "Configured for runtime · restart target app to install"
+    else "Saved in library · enable to install"
 
 @Composable
 private fun ConfigReview(config: HookConfig, close: () -> Unit) {

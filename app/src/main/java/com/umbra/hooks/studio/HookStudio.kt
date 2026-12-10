@@ -3,6 +3,15 @@ package com.umbra.hooks.studio
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +45,7 @@ internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String
 @Composable
 internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+    Surface(Modifier.fillMaxWidth().animateContentSize(tween(220)), shape = RoundedCornerShape(24.dp),
         color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
@@ -122,17 +131,32 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
             }
         }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when {
-                !model.loaded && !model.busy -> TextButton(onClick = model::load) { Text("Retry loading library") }
-                !model.loaded -> Unit
-                rule != null && config != null -> RuleEditor(rule, { model.rule = it }) {
-                    val list = config.rules.toMutableList()
-                    if (model.ruleIndex < 0) list.add(rule) else list[model.ruleIndex] = rule
-                    model.draft = config.copy(rules = list)
-                    model.rule = null
+            val page = when {
+                model.rule != null && model.draft != null -> 2
+                model.draft != null -> 1
+                else -> 0
+            }
+            AnimatedContent(targetState = page, transitionSpec = {
+                val forward = targetState > initialState
+                (slideInHorizontally(tween(230)) { if (forward) it / 6 else -it / 6 } + fadeIn(tween(210))) togetherWith
+                    (slideOutHorizontally(tween(180)) { if (forward) -it / 6 else it / 6 } + fadeOut(tween(150)))
+            }, label = "Hook editor navigation") { currentPage ->
+                when {
+                    !model.loaded && !model.busy -> TextButton(onClick = model::load) { Text("Retry loading library") }
+                    !model.loaded -> Unit
+                    currentPage == 2 -> model.rule?.let { currentRule ->
+                        model.draft?.let { currentConfig ->
+                            RuleEditor(currentRule, { model.rule = it }) {
+                                val rules = currentConfig.rules.toMutableList()
+                                if (model.ruleIndex < 0) rules.add(currentRule) else rules[model.ruleIndex] = currentRule
+                                model.draft = currentConfig.copy(rules = rules)
+                                model.rule = null
+                            }
+                        }
+                    }
+                    currentPage == 1 -> model.draft?.let { ConfigEditor(model, it) }
+                    else -> pages.SaveableStateProvider("library") { LibraryPage(model) }
                 }
-                config != null -> ConfigEditor(model, config)
-                else -> pages.SaveableStateProvider("library") { LibraryPage(model) }
             }
         }
     }
@@ -166,7 +190,8 @@ private fun LibraryPage(model: StudioLibrary) {
                 Tab(selected = tab == label, onClick = { tab = label }, text = { Text(label) })
             }
         }
-        if (tab == "Sources") SourcesPage(model)
+        Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
+        if (currentTab == "Sources") SourcesPage(model)
         else {
             val items = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -218,6 +243,7 @@ private fun LibraryPage(model: StudioLibrary) {
                     }
                 }
             }
+        }
         }
     }
     model.configs.find { it.id == deleting }?.let { item ->

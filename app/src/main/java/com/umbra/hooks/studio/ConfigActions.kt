@@ -15,35 +15,30 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 
-internal fun HookConfig.runtimeMask() = AdRule.selection(listOf(copy(selected = true)))
-
 @Composable
 internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
-    val mask = item.runtimeMask()
-    val supported = mask != 0
     val inScope = model.scope?.containsAll(item.targets()) == true
     val pending = model.awaiting == item.id
-    val active = item.selected && inScope && supported && model.applied?.and(mask) == mask
+    val synced = model.applied == runCatching { RuntimeSnapshot.encode(model.configs) }.getOrNull()
+    val active = item.selected && inScope && synced
     val canAct = !model.busy && model.connected
 
     Caption(when {
         pending -> "Waiting for approval in LSPosed…"
         !model.connected -> "Framework offline"
-        active -> "Enabled · in scope"
-        item.selected && supported -> "Activation incomplete"
-        supported && inScope -> "Off · in scope"
-        supported -> "Off · scope approval required"
-        inScope -> "In scope · editor only"
-        else -> "Editor only"
+        active -> "Enabled · synced to LSPosed · restart app to install"
+        item.selected && !inScope -> "Enabled · some target apps are outside scope"
+        item.selected -> "Activation incomplete"
+        inScope -> "Off · in scope"
+        else -> "Off · scope approval required"
     })
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             pending -> OutlinedButton(onClick = model::cancelRequest) { Text("Cancel request") }
             active -> FilledTonalButton(enabled = !model.busy, onClick = { model.enable(item, false) }) { Text("Disable") }
-            supported -> Button(enabled = canAct, onClick = { model.enable(item, true) }) {
+            !item.selected -> Button(enabled = canAct, onClick = { model.enable(item, true) }) {
                 Text(if (!inScope) "Request scope & enable" else "Enable")
             }
-            !inScope -> Button(enabled = canAct, onClick = { model.addScope(item) }) { Text("Request scope") }
         }
         if (item.selected && !active && !pending)
             TextButton(enabled = !model.busy, onClick = { model.enable(item, false) }) { Text("Disable") }
@@ -86,7 +81,7 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
         }
     }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
     removing?.let { pkg ->
-        Confirm("Remove app from scope?", "This disables its selected custom hooks. Restart the app after removal.", "Remove", { removing = null }) {
+        Confirm("Remove app from scope?", "Custom hooks will stop in this app after restart. Other targeted apps stay enabled.", "Remove", { removing = null }) {
             removing = null
             model.removePackage(pkg)
         }

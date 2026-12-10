@@ -3,9 +3,8 @@ package com.umbra.hooks
 import android.annotation.SuppressLint
 import android.util.Log
 import com.umbra.hooks.apps.GooglePlayHook
-import com.umbra.hooks.apps.DarkTunnelAds
+import com.umbra.hooks.studio.CustomHookEngine
 import com.umbra.hooks.studio.StudioDiagnostics
-import com.umbra.hooks.studio.DARK_TUNNEL
 import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
 import com.umbra.hooks.apps.PydroidHook
@@ -78,28 +77,22 @@ class MainHook : XposedModule() {
     }
 
     // Play Store uses the final package class loader, rather than the initial loader.
-    private var darkTunnelAds: DarkTunnelAds? = null
+    private val customHooks = mutableMapOf<String, CustomHookEngine>()
     private var googlePlayHook: GooglePlayHook? = null
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
-        if (param.packageName == DARK_TUNNEL) {
-            synchronized(lifecycleLock) {
-                if (retired || darkTunnelAds != null) return
-                val ads = DarkTunnelAds()
+        synchronized(lifecycleLock) {
+            if (retired) return
+            if (param.packageName !in customHooks) {
+                val engine = CustomHookEngine()
                 try {
-                    ads.install(this, param)
-                    darkTunnelAds = ads
-                } catch (e: Exception) {
-                    ads.detach()
-                    if (PrefsManager.getHookInt(this, Constants.KEY_GLOBAL_LOGS, 0) == 1)
-                        log(Log.ERROR, StudioDiagnostics.TAG, "[$DARK_TUNNEL] Initialization failed: ${e.javaClass.simpleName}")
+                    if (engine.install(this, param)) customHooks[param.packageName] = engine
+                } catch (error: Throwable) {
+                    engine.detach()
+                    log(Log.ERROR, StudioDiagnostics.TAG, "[${param.packageName}] Runtime initialization failed", error)
                 }
             }
-            return
-        }
-        if (param.packageName != GooglePlayHook.PACKAGE) return
-        synchronized(lifecycleLock) {
-            if (retired || googlePlayHook != null) return
+            if (param.packageName != GooglePlayHook.PACKAGE || googlePlayHook != null) return
             val hook = GooglePlayHook(this)
             googlePlayHook = hook
             try {
@@ -119,8 +112,8 @@ class MainHook : XposedModule() {
             retired = true
             runCatching { googlePlayHook?.detachAll() }
             googlePlayHook = null
-            darkTunnelAds?.detach()
-            darkTunnelAds = null
+            customHooks.values.forEach { runCatching { it.detach() } }
+            customHooks.clear()
             activeHooks.values.forEach { runCatching { it.detachAll() } }
             activeHooks.clear()
             updateDialogs.values.forEach { runCatching { it.detach() } }

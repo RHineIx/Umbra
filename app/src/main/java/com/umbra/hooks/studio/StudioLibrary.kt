@@ -92,10 +92,10 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     private var refreshQueued = false
     private var approval: CompletableDeferred<Unit>? = null
     private var requestedPackages = emptyList<String>()
-    private var pendingMask: Int? = null
+    private var pendingSnapshot: String? = null
     var scope by mutableStateOf<Set<String>?>(null)
         private set
-    var applied by mutableStateOf<Int?>(null)
+    var applied by mutableStateOf<String?>(null)
         private set
     var awaiting by mutableStateOf<String?>(null)
         private set
@@ -124,13 +124,13 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     private fun refresh(): Unit = work {
         val service = framework ?: return@work
         val snapshot = withContext(Dispatchers.IO) {
-            service.scope.toSet() to service.getRemotePreferences(Constants.PREFS_FILE).getInt(DARK_TUNNEL_SELECTION, 0)
+            service.scope.toSet() to service.getRemotePreferences(Constants.PREFS_FILE).getString(Constants.KEY_CUSTOM_HOOKS_CONFIG, null)
         }
         if (framework === service) {
             scope = snapshot.first
             applied = snapshot.second
-            val retained = snapshot.second and AdRule.selection(configs)
-            if (pendingMask == null && retained != snapshot.second) persist(configs, catalogs, retained)
+            val desired = RuntimeSnapshot.encode(configs)
+            if (pendingSnapshot == null && desired != snapshot.second) persist(configs, catalogs, desired)
             flush(service)
         }
     }
@@ -165,10 +165,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         check(service === framework) { "Framework disconnected. Refresh and retry." }
         scope = withContext(Dispatchers.IO) { service.scope.toSet() }
         check(packageName !in scope.orEmpty()) { "LSPosed has not removed this app from scope." }
-        val updated = configs.map { if (it.selected && packageName in it.targets()) it.copy(selected = false) else it }
-        persist(updated, catalogs, AdRule.selection(updated))
-        flush(service)
-        message = "Removed from scope. Restart the app to clear existing hooks."
+        message = "Removed from scope. Restart the app to clear its hooks. Other targets stay enabled."
     }
 
     fun addPackage(packageName: String) = work {
@@ -177,12 +174,13 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun flush(service: XposedService) {
-        val mask = pendingMask ?: return
+        val snapshot = pendingSnapshot ?: return
         val success = withContext(Dispatchers.IO) {
-            service.getRemotePreferences(Constants.PREFS_FILE).edit().putInt(DARK_TUNNEL_SELECTION, mask).commit()
+            service.getRemotePreferences(Constants.PREFS_FILE).edit()
+                .putString(Constants.KEY_CUSTOM_HOOKS_CONFIG, snapshot).commit()
         }
         check(success && service === framework) { "Changes saved locally. Reconnect to LSPosed to finish applying them." }
-        applied = mask
+        applied = snapshot
         persist(configs, catalogs, null)
     }
 
@@ -219,21 +217,22 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 val j = sources.getJSONObject(it)
                 Catalog.read(j.getString("url"), j.getJSONObject("document"))
             }
-            Triple(savedItems, savedSources, if (json.has("pendingMask")) json.getInt("pendingMask") else null)
+            Triple(savedItems, savedSources, json.optString("pendingSnapshot").takeIf(String::isNotEmpty))
         }
-        pendingMask = journal
+        pendingSnapshot = journal
         configs = items
         catalogs = sources
         loaded = true
     }
 
-    private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>, journal: Int? = pendingMask) {
+    private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>, journal: String? = pendingSnapshot) {
         withContext(Dispatchers.IO) {
             val configsJson = JSONArray()
             items.forEach { configsJson.put(it.json().put("id", it.id).put("selected", it.selected)) }
             val sourcesJson = JSONArray()
             sources.forEach { sourcesJson.put(JSONObject().put("url", it.url).put("document", it.document)) }
-            val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson).put("pendingMask", journal).toString().toByteArray()
+            val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson)
+                .put("pendingSnapshot", journal).toString().toByteArray()
             require(bytes.size <= 8 * 1024 * 1024) { "Library storage limit reached." }
             val stream = library.startWrite()
             try { stream.write(bytes); library.finishWrite(stream) }
@@ -241,7 +240,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         }
         configs = items
         catalogs = sources
-        pendingMask = journal
+        pendingSnapshot = journal
     }
 
     fun edit(config: HookConfig) {
@@ -255,7 +254,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     private suspend fun storeConfig(item: HookConfig, sync: Boolean) {
         val items = if (configs.any { it.id == item.id }) configs.map { if (it.id == item.id) item else it }
             else configs + item
-        persist(items, catalogs, if (sync) AdRule.selection(items) else pendingMask)
+        persist(items, catalogs, if (sync) RuntimeSnapshot.encode(items) else pendingSnapshot)
         if (sync) framework?.let { flush(it) }
     }
 
@@ -276,7 +275,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         if (enabled) approve(item.targets(), item.id)
         storeConfig(item.copy(selected = enabled), true)
         message = when {
-            pendingMask != null -> "Changes saved. They will sync when LSPosed reconnects."
+            pendingSnapshot != null -> "Changes saved. They will sync when LSPosed reconnects."
             enabled -> "Enabled. Restart the target app."
             else -> "Disabled. Restart the target app."
         }
@@ -284,7 +283,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun remove(item: HookConfig) = work {
         val items = configs.filterNot { it.id == item.id }
-        persist(items, catalogs, if (item.selected) AdRule.selection(items) else pendingMask)
+        persist(items, catalogs, if (item.selected) RuntimeSnapshot.encode(items) else pendingSnapshot)
         if (item.selected) framework?.let { flush(it) }
     }
 
