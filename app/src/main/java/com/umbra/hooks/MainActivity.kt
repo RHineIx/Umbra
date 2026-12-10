@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
                 val pages = rememberSaveableStateHolder()
                 if (showStudio) {
-                    HookStudio(studio) { showStudio = false }
+                    HookStudio(studio, xposedService, state.scopeStatus(com.umbra.hooks.studio.DARK_TUNNEL)) { showStudio = false }
                     return@UmbraTheme
                 }
                 pages.SaveableStateProvider("home") {

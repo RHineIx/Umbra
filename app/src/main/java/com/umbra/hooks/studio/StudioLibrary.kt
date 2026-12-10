@@ -161,7 +161,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun importFile(uri: Uri) = work {
         val item = withContext(Dispatchers.IO) {
             val json = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readDocument() }
-            HookConfig.parse(JSONObject(requireNotNull(json) { "File could not be opened." }))
+            HookConfig.importDocument(JSONObject(requireNotNull(json) { "File could not be opened." }))
         }
         edit(item)
         message = "Review this configuration before saving."
@@ -184,7 +184,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun removeSource(source: Catalog) = work { persist(configs, catalogs - source) }
 
     fun openEntry(entry: CatalogEntry) = work {
-        val item = withContext(Dispatchers.IO) { HookConfig.parse(fetch(entry.url)) }
+        val item = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }
         edit(item)
     }
 

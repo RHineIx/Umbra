@@ -52,7 +52,7 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
                 StudioCard {
                     StudioTitle(rule.name)
                     Caption("${rule.lookup.label} · ${rule.action.label}")
-                    Caption("Match status: not checked")
+                    Caption(ruleStatus(config, rule))
                     Row {
                         TextButton(onClick = { model.ruleIndex = i; model.rule = rule }) { Text("Edit") }
                         TextButton(onClick = { removing = i }) { Text("Remove") }
@@ -93,6 +93,11 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
     }
 }
 
+private fun ruleStatus(config: HookConfig, rule: HookRule): String =
+    if (DARK_TUNNEL in config.targets() && AdRule.identify(rule) != null)
+        "Signature verified in Dark Tunnel 1.0.26 · device execution unconfirmed"
+    else "Editor only · no runtime adapter"
+
 @Composable
 private fun ConfigReview(config: HookConfig, close: () -> Unit) {
     val pm = LocalContext.current.packageManager
@@ -113,9 +118,9 @@ private fun ConfigReview(config: HookConfig, close: () -> Unit) {
             item { HorizontalDivider(); StudioTitle("Rule definitions") }
             items(config.rules.size) { i ->
                 val rule = config.rules[i]
-                Column { Text(rule.name); Caption(rule.problem() ?: "Definition valid · match not checked") }
+                Column { Text(rule.name); Caption(rule.problem() ?: ruleStatus(config, rule)) }
             }
-            item { Caption(config.problem() ?: "Ready to save. Method matches require a connected runtime.") }
+            item { Caption(config.problem() ?: "Ready to save. Apply supported rules from the Selected tab.") }
         }
     }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
 }

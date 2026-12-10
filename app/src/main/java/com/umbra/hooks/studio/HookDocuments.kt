@@ -17,7 +17,12 @@ internal enum class Action(val label: String) {
     INT("Return integer"), LONG("Return long"), TEXT("Return text"), FIELDS("Set static flags"), ARGUMENTS("Change arguments")
 }
 
-private val javaName = Regex("""[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*""")
+private fun isIdentifier(name: String): Boolean {
+    if (name.isEmpty() || !Character.isJavaIdentifierStart(name.codePointAt(0))) return false
+    return name.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
+}
+
+private fun isClassName(name: String): Boolean = name.split('.').all(::isIdentifier)
 private val packageName = Regex("""[A-Za-z][\w]*(\.[A-Za-z][\w]*)+""")
 
 internal data class HookRule(
@@ -56,8 +61,8 @@ internal data class HookRule(
                     args.get(key) is JSONObject || args.get(key) is JSONArray
             }) return "Use zero-based argument indexes and simple JSON values."
         }
-        if (lookup != Lookup.TEXT && !javaName.matches(normalizedClass)) return "Enter a valid class name or descriptor."
-        if (lookup == Lookup.EXACT && !Regex("""[A-Za-z_$][\w$]*""").matches(method.trim())) return "Enter a method name."
+        if (lookup != Lookup.TEXT && !isClassName(normalizedClass)) return "Enter a valid class name or descriptor."
+        if (lookup == Lookup.EXACT && !isIdentifier(method.trim())) return "Enter a method name."
         if (lookup != Lookup.EXACT && needle.isBlank()) return "Enter the text to match."
         if (selection == Selection.INDEX && (index.toIntOrNull() ?: -1) < 0) return "Enter a non-negative match index."
         if (matchParameters && parameters.lineSequence().filter(String::isNotBlank).any { !validType(it.trim(), false) })
@@ -100,7 +105,7 @@ internal data class HookRule(
             if (base in primitives) return true
             val clean = if (base.startsWith("L") && base.endsWith(";"))
                 base.substring(1, base.lastIndex).replace('/', '.') else base
-            return javaName.matches(clean)
+            return isClassName(clean)
         }
 
         fun from(j: JSONObject): HookRule {
@@ -138,6 +143,41 @@ internal data class HookConfig(
         .put("rules", JSONArray().also { a -> rules.forEach { a.put(it.json()) } })
 
     companion object {
+        fun importDocument(j: JSONObject): HookConfig {
+            if (j.has("format") || !j.has("config")) return parse(j)
+            val config = j.getJSONObject("config")
+            require(config.keys().asSequence().all { it == "methods" }) { "Unsupported configuration fields." }
+            val methods = config.getJSONArray("methods")
+            require(methods.length() in 1..256) { "Expected between 1 and 256 method rules." }
+            val targets = strings(j.getJSONArray("packages")).joinToString("\n")
+            val rules = (0 until methods.length()).map { i ->
+                val item = methods.getJSONObject(i)
+                val matcher = item.getJSONObject("matcher")
+                val supported = setOf("definingClass", "name", "returns", "parameters", "accessFlags", "methodMatchSelect")
+                require(item.keys().asSequence().all { it in setOf("name", "action", "matcher") } &&
+                        matcher.keys().asSequence().all { it in supported }) { "Rule ${i + 1} has unsupported options." }
+                require(item.getString("action") == "RETURN_NULL") { "Unsupported action in rule ${i + 1}." }
+                val type = matcher.getString("returns")
+                val flags = strings(matcher.getJSONArray("accessFlags")).map(String::lowercase).toSet()
+                require(flags.all { it in HookRule.allowedFlags }) { "Unknown access flag in rule ${i + 1}." }
+                val selected = when (matcher.getString("methodMatchSelect")) {
+                    "all" -> Selection.ALL
+                    "first" -> Selection.FIRST
+                    "last" -> Selection.LAST
+                    else -> throw IllegalArgumentException("Unsupported match selection in rule ${i + 1}.")
+                }
+                HookRule(name = item.getString("name"), owner = matcher.getString("definingClass"),
+                    method = matcher.getString("name"), returnType = type,
+                    parameters = strings(matcher.getJSONArray("parameters")).joinToString("\n"),
+                    matchParameters = true, flags = flags, selection = selected,
+                    action = if (type == "V" || type == "void") Action.SKIP else Action.NULL)
+            }
+            val imported = HookConfig(name = j.optString("name").ifBlank { targets.substringBefore('\n') },
+                packages = targets, rules = rules)
+            imported.problem()?.let { throw IllegalArgumentException(it) }
+            return imported
+        }
+
         fun parse(j: JSONObject): HookConfig {
             require(j.optString("format") == "umbra.hooks" && j.optInt("schemaVersion") == 1) {
                 "Choose an Umbra configuration in format umbra.hooks, version 1."

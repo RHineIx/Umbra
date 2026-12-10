@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.libxposed.service.XposedService
+import com.umbra.hooks.ui.ScopeStatus
 import com.umbra.hooks.R
 import org.json.JSONObject
 
@@ -52,7 +54,7 @@ internal fun Confirm(title: String, body: String, action: String, close: () -> U
 }
 
 @Composable
-internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
+internal fun HookStudio(model: StudioLibrary, service: XposedService?, scope: ScopeStatus, close: () -> Unit) {
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val config = model.draft
     val rule = model.rule
@@ -103,7 +105,7 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
                     model.rule = null
                 }
                 config != null -> ConfigEditor(model, config)
-                else -> pages.SaveableStateProvider("library") { LibraryPage(model) }
+                else -> pages.SaveableStateProvider("library") { LibraryPage(model, service, scope) }
             }
         }
     }
@@ -114,7 +116,7 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
 }
 
 @Composable
-private fun LibraryPage(model: StudioLibrary) {
+private fun LibraryPage(model: StudioLibrary, service: XposedService?, scope: ScopeStatus) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var query by rememberSaveable { mutableStateOf("") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
@@ -142,6 +144,12 @@ private fun LibraryPage(model: StudioLibrary) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !model.busy, onClick = { model.edit(HookConfig()) }) { Text("Create config") }
                         OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Import JSON") }
+                    }
+                }
+                if (tab == "Selected") item { DarkTunnelControls(model, service, scope) }
+                else item {
+                    OutlinedButton(enabled = !model.busy, onClick = { model.edit(AdRule.preset()) }) {
+                        Text("Use Dark Tunnel 1.0.26 preset")
                     }
                 }
                 item { Field("Search configurations or packages", query, { query = it }) }
@@ -178,7 +186,6 @@ private fun LibraryPage(model: StudioLibrary) {
                         }
                     }
                 }
-                if (tab == "Selected") item { Caption("Selection is saved locally. Runtime matching is not connected in this build.") }
             }
         }
     }
@@ -227,7 +234,7 @@ private fun SourcesPage(model: StudioLibrary) {
                 StudioCard {
                     StudioTitle(entry.name)
                     Caption((listOf(entry.version) + entry.packages).joinToString(" · "))
-                    OutlinedButton(enabled = !model.busy, onClick = { model.openEntry(entry) }) { Text("Import Umbra config") }
+                    OutlinedButton(enabled = !model.busy, onClick = { model.openEntry(entry) }) { Text("Import configuration") }
                 }
             }
         }

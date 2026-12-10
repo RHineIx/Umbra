@@ -3,6 +3,8 @@ package com.umbra.hooks
 import android.annotation.SuppressLint
 import android.util.Log
 import com.umbra.hooks.apps.GooglePlayHook
+import com.umbra.hooks.apps.DarkTunnelAds
+import com.umbra.hooks.studio.DARK_TUNNEL
 import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
 import com.umbra.hooks.apps.PydroidHook
@@ -75,9 +77,24 @@ class MainHook : XposedModule() {
     }
 
     // Play Store uses the final package class loader, rather than the initial loader.
+    private var darkTunnelAds: DarkTunnelAds? = null
     private var googlePlayHook: GooglePlayHook? = null
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        if (param.packageName == DARK_TUNNEL) {
+            synchronized(lifecycleLock) {
+                if (retired || darkTunnelAds != null) return
+                val ads = DarkTunnelAds()
+                try {
+                    ads.install(this, param)
+                    darkTunnelAds = ads
+                } catch (e: Exception) {
+                    ads.detach()
+                    log(Log.ERROR, TAG, "Dark Tunnel initialization failed", e)
+                }
+            }
+            return
+        }
         if (param.packageName != GooglePlayHook.PACKAGE) return
         synchronized(lifecycleLock) {
             if (retired || googlePlayHook != null) return
@@ -100,6 +117,8 @@ class MainHook : XposedModule() {
             retired = true
             runCatching { googlePlayHook?.detachAll() }
             googlePlayHook = null
+            darkTunnelAds?.detach()
+            darkTunnelAds = null
             activeHooks.values.forEach { runCatching { it.detachAll() } }
             activeHooks.clear()
             updateDialogs.values.forEach { runCatching { it.detach() } }

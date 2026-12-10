@@ -99,6 +99,7 @@ dependencies {
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }
 
 // ACS_SIGNING_CONFIG_START
