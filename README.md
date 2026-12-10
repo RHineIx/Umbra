@@ -25,4 +25,6 @@ A lightweight Xposed module for tweaking Android apps. Uses DexKit to keep hooks
 
 For custom hook diagnostics, enable **LSP Logs** in Umbra, restart the target app and filter the LSPosed module log by `Umbra-CustomHooks`. Matching, skipped rules, installation and first use are recorded separately. The library shows whether a configuration is synced to LSPosed; actual installation is reported in the log after the target starts.
 
+Read the [Custom hooks web guide](docs/index.html) for setup, lookup modes, actions, JSON examples, limits, and troubleshooting. The page is self-contained and can be served with GitHub Pages from the `docs/` directory.
+
 Built with Kotlin, Compose, libxposed and DexKit.

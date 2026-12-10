@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Umbra custom hooks: configuration, JSON format, DexKit matching, actions, diagnostics, and practical limits.">
+  <title>Custom hooks guide · Umbra</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d0f15;
+      --surface: #171a23;
+      --surface-2: #202530;
+      --line: #343a49;
+      --text: #edf0f7;
+      --muted: #a5afc1;
+      --accent: #b8ccfa;
+      --accent-strong: #d0dcff;
+      --good: #8dd5b4;
+      --warn: #f4c891;
+      --radius: 22px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:hover { color: var(--accent-strong); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+    .shell { width: min(1240px, calc(100% - 40px)); margin: auto; }
+    .topbar { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(16px); background: #0d0f15e8; border-bottom: 1px solid var(--line); }
+    .topbar .shell { display: flex; align-items: center; gap: 22px; min-height: 68px; }
+    .brand { display: flex; gap: 12px; align-items: center; color: var(--text); font-weight: 750; font-size: 1.2rem; text-decoration: none; white-space: nowrap; }
+    .brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px; background: var(--accent); color: #17243c; font-size: 1.25rem; }
+    .topbar nav { display: flex; gap: 18px; overflow-x: auto; scrollbar-width: none; }
+    .topbar nav a { color: var(--muted); text-decoration: none; white-space: nowrap; font-size: .9rem; }
+    .topbar nav a:hover { color: var(--text); }
+    .hero { padding: 86px 0 64px; background: radial-gradient(ellipse at 80% 0%, #2b3a5d 0%, #141927 42%, var(--bg) 72%); }
+    .eyebrow { color: var(--accent); text-transform: uppercase; font-size: .78rem; letter-spacing: .18em; font-weight: 750; }
+    h1, h2, h3 { line-height: 1.18; letter-spacing: -.035em; }
+    h1 { max-width: 850px; margin: 15px 0 20px; font-size: clamp(2.65rem, 7vw, 5rem); }
+    h2 { font-size: clamp(1.9rem, 4vw, 2.55rem); margin: 0 0 18px; }
+    h3 { font-size: 1.16rem; margin: 0 0 9px; }
+    p { margin: 0 0 17px; }
+    .lead { max-width: 740px; color: #c9d1e1; font-size: clamp(1.1rem, 2vw, 1.3rem); }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 20px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); font-weight: 650; text-decoration: none; }
+    .button.primary { color: #1b2a45; background: var(--accent); border-color: var(--accent); }
+    .button:hover { transform: translateY(-1px); }
+    .status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 54px; }
+    .status div { padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: #1b2130b8; }
+    .status strong { display: block; color: var(--accent); font-size: .92rem; }
+    .status span { display: block; color: var(--muted); font-size: .9rem; }
+    main { padding-bottom: 85px; }
+    section { padding: 65px 0; border-bottom: 1px solid #2a303c; scroll-margin-top: 86px; }
+    .section-intro { max-width: 760px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 28px; }
+    .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .card { padding: 25px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+    .card p:last-child, .callout p:last-child { margin-bottom: 0; }
+    .card .number { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--surface-2); color: var(--accent); font-weight: 800; margin-bottom: 20px; }
+    .card p, .card li { color: var(--muted); }
+    .callout { padding: 22px 25px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); margin: 22px 0; }
+    .callout strong { color: var(--accent); }
+    .callout.warn { border-color: #795f43; background: #2a231c; }
+    .callout.warn strong { color: var(--warn); }
+    .flow { display: flex; flex-wrap: wrap; gap: 8px; margin: 25px 0; align-items: center; }
+    .flow span { background: var(--surface-2); border: 1px solid var(--line); padding: 8px 13px; border-radius: 12px; font-size: .88rem; }
+    .flow b { color: var(--accent); }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); margin: 25px 0; }
+    table { width: 100%; min-width: 650px; border-collapse: collapse; }
+    th { color: var(--accent); font-size: .82rem; letter-spacing: .04em; text-align: left; background: #202530; }
+    th, td { padding: 14px 18px; vertical-align: top; border-bottom: 1px solid var(--line); }
+    tr:last-child td { border-bottom: 0; }
+    td { color: #c7cfde; }
+    td:first-child { color: var(--text); font-weight: 620; white-space: nowrap; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
+    code { color: var(--accent-strong); font-size: .9em; }
+    pre { padding: 25px; margin: 0; overflow-x: auto; background: #0b0e16; border: 1px solid var(--line); border-radius: 18px; color: #d5def2; font-size: .84rem; line-height: 1.65; tab-size: 2; }
+    pre code { color: inherit; font-size: inherit; }
+    .code-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 28px 0 10px; }
+    .code-heading h3 { margin: 0; }
+    .tag { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .78rem; white-space: nowrap; }
+    ol, ul { padding-left: 1.4em; }
+    li { margin-bottom: 9px; }
+    details { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 17px 20px; margin: 10px 0; }
+    summary { cursor: pointer; font-weight: 670; }
+    details p { color: var(--muted); margin: 12px 0 0; }
+    footer { padding: 35px 0 55px; color: var(--muted); }
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 28px, 1240px); }
+      .topbar .shell { gap: 16px; }
+      .topbar nav { gap: 13px; }
+      .hero { padding: 58px 0 38px; }
+      .status, .grid, .grid.two { grid-template-columns: 1fr; }
+      section { padding: 48px 0; }
+      .card { padding: 21px; }
+      pre { padding: 17px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .button:hover { transform: none; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell">
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">U</span> Umbra</a>
+      <nav aria-label="Guide sections">
+        <a href="#start">Quick start</a>
+        <a href="#matching">Matching</a>
+        <a href="#actions">Actions</a>
+        <a href="#json">JSON</a>
+        <a href="#limits">Limits</a>
+        <a href="#logs">Logs</a>
+      </nav>
+    </div>
+  </header>
+
+  <div id="top" class="hero">
+    <div class="shell">
+      <div class="eyebrow">Umbra · Custom hooks guide</div>
+      <h1>Make a precise change. See what actually ran.</h1>
+      <p class="lead">Create method rules for apps in your LSPosed scope. This guide explains the editor, the JSON format, the runtime, DexKit searches, and the limits that matter when testing a hook.</p>
+      <div class="hero-actions">
+        <a class="button primary" href="#start">Start with a rule</a>
+        <a class="button" href="#json">View JSON example</a>
+      </div>
+      <div class="status" aria-label="Current verification status">
+        <div><strong>Verified on a device</strong><span>An exact method hook changed text arguments in CodeDigest 2.0.0.</span></div>
+        <div><strong>Implemented in runtime</strong><span>Exact matching, DexKit lookups, typed actions, and per-rule logs.</span></div>
+        <div><strong>Still needs device tests</strong><span>Every DexKit mode, every action, and behavior across app updates.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <main class="shell">
+    <section id="start">
+      <div class="eyebrow">01 · Workflow</div>
+      <h2>From an idea to a running hook</h2>
+      <p class="section-intro">A saved configuration is a library item. Enable it only after you have checked the target package, method signature, and action.</p>
+      <div class="grid">
+        <div class="card"><span class="number">1</span><h3>Choose the target</h3><p>Open <strong>Custom hooks</strong> in Umbra. Create a configuration or import a JSON file. Enter one package name per line, or choose an installed app.</p></div>
+        <div class="card"><span class="number">2</span><h3>Define and review</h3><p>Add a method rule. Start with a class, method name, return type, and full parameter list when known. Review the configuration before saving.</p></div>
+        <div class="card"><span class="number">3</span><h3>Enable and restart</h3><p>Tap <strong>Save &amp; enable</strong>. Approve the app scope request in LSPosed if prompted. Force stop and reopen the target app to install the new rules.</p></div>
+      </div>
+      <div class="flow" aria-label="How configurations reach the target app"><span>Umbra library</span><b>→</b><span>LSPosed preferences</span><b>→</b><span>Target process starts</span><b>→</b><span>Match and install</span><b>→</b><span>LSP Logs</span></div>
+      <p>Umbra is an Android Xposed module with built-in app tweaks and a separate Custom hooks library. You need Android 8.0 or newer, an ARM64 device, and a compatible LSPosed/Xposed framework with API 102 support. Enable the Umbra module before requesting target app scope.</p>
+      <div class="callout"><strong>Scope and sync are separate.</strong> An app must be in the Umbra module scope in LSPosed. “Synced to LSPosed” means the configuration was written to the framework; it does not mean a method matched or ran.</div>
+    </section>
+
+    <section id="matching">
+      <div class="eyebrow">02 · Discovery</div>
+      <h2>Find the right method</h2>
+      <p class="section-intro">Choose the narrowest lookup that fits your evidence. Exact matching does not run DexKit unless you also specify opcodes.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Lookup</th><th>Runtime behavior</th><th>Best use</th></tr></thead>
+        <tbody>
+          <tr><td>Class &amp; name</td><td>Loads the named class and examines its declared methods. With opcode filtering, DexKit is used instead.</td><td>You have a stable class and method signature.</td></tr>
+          <tr><td>DexKit text</td><td>Searches methods that reference the supplied string, then applies the other filters.</td><td>A distinctive literal survives obfuscation.</td></tr>
+          <tr><td>Class → method</td><td>Uses DexKit to search methods in the named class that reference the supplied string.</td><td>You know the class and a string used in one of its methods.</td></tr>
+        </tbody>
+      </table></div>
+      <div class="grid two">
+        <div class="card"><h3>Optional filters</h3><p>Return type, parameter count, parameter types, access flags, and opcodes can narrow a result. Full signature compares the complete ordered parameter list. Consecutive types look for an ordered run within that list.</p></div>
+        <div class="card"><h3>Selection</h3><p><code>UNIQUE</code> requires exactly one match. <code>FIRST</code>, <code>LAST</code>, <code>ALL</code>, and <code>INDEX</code> select from results sorted by signature. Indexes start at 0; their meaning can change after an app update.</p></div>
+      </div>
+      <p>Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, and <code>V</code>. For exact rules, specifying every parameter is usually safer than matching by method name alone.</p>
+      <div class="callout warn"><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method caused a blank CodeDigest screen during testing. Start with a reversible argument or return value change, and test one rule at a time.</div>
+    </section>
+
+    <section id="actions">
+      <div class="eyebrow">03 · Execution</div>
+      <h2>What each action does</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Action in JSON</th><th>Effect and type requirement</th></tr></thead>
+        <tbody>
+          <tr><td><code>SKIP</code></td><td>Does not call the original void method. Its side effects and UI composition are also skipped.</td></tr>
+          <tr><td><code>NULL</code></td><td>Returns null from a reference-returning method.</td></tr>
+          <tr><td><code>TRUE</code> / <code>FALSE</code></td><td>Returns a primitive boolean.</td></tr>
+          <tr><td><code>INT</code> / <code>LONG</code></td><td>Returns a primitive integer or long. Put the numeric value in <code>value</code>.</td></tr>
+          <tr><td><code>TEXT</code></td><td>Returns the text in <code>value</code> when the method's return type accepts a String.</td></tr>
+          <tr><td><code>FIELDS</code></td><td>Sets non-final static boolean fields on the method's declaring class, then calls the original method. Use lines such as <code>enabled=true</code>.</td></tr>
+          <tr><td><code>ARGUMENTS</code></td><td>Replaces indexed arguments, then calls the original method. Use a JSON object in <code>value</code>, for example <code>{"0":"Umbra hook active"}</code>.</td></tr>
+        </tbody>
+      </table></div>
+      <p><code>ARGUMENTS</code> supports simple JSON values compatible with the parameter type: booleans, supported numeric primitives and wrappers, one-character strings for <code>char</code>, strings, and null for references. Nested objects and arrays are not supported. The change applies to <em>every call</em> of the matched method; there is currently no condition such as “only when the old text equals X.”</p>
+      <p>Each method is claimed by the first installed rule in its target process. A later rule targeting the same method is skipped and logged as a duplicate.</p>
+    </section>
+
+    <section id="json">
+      <div class="eyebrow">04 · Portable format</div>
+      <h2>Preview a complete configuration</h2>
+      <p class="section-intro">This example matches the tested CodeDigest 2.0.0 APK. It changes a text argument used by the About links. The obfuscated names are version-specific; do not reuse them for another build without inspecting it.</p>
+      <div class="code-heading"><h3>CodeDigest text test</h3><span class="tag">Umbra JSON · schema 1</span></div>
+      <pre><code>{
+  "format": "umbra.hooks",
+  "schemaVersion": 1,
+  "name": "CodeDigest 2.0.0 safe text test",
+  "packages": ["com.codedigest.ix"],
+  "rules": [
+    {
+      "name": "Replace About link labels",
+      "lookup": "EXACT",
+      "owner": "Lx5;",
+      "method": "a",
+      "needle": "",
+      "parameters": "Ljava/lang/String;\nLf12;\nLr80;\nLz90;\nI",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": ["public", "static", "final"],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "ARGUMENTS",
+      "value": "{\"0\":\"Umbra hook active\"}",
+      "count": "5",
+      "opcodes": ""
+    }
+  ]
+}</code></pre>
+      <p style="margin-top:18px"><a class="button" href="examples/codedigest-2.0.0-text.json" download>Download example JSON</a></p>
+      <div class="callout"><strong>What was observed:</strong> “View on GitHub” and “Contact on Telegram” changed to “Umbra hook active” on the About screen. The same helper has another call site, so another label may also change. This verifies this exact rule and action on this build; it does not verify DexKit or every other action.</div>
+      <h3>Fields at a glance</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>format</code>, <code>schemaVersion</code></td><td>Must be <code>umbra.hooks</code> and <code>1</code>.</td></tr>
+          <tr><td><code>packages</code></td><td>One or more target package names. A configuration can be shared across compatible variants.</td></tr>
+          <tr><td><code>lookup</code>, <code>owner</code>, <code>method</code>, <code>needle</code></td><td>Lookup mode and its required class, method, or search string.</td></tr>
+          <tr><td><code>parameters</code>, <code>matchParameters</code>, <code>consecutive</code>, <code>count</code></td><td>Optional method signature filters. Parameter types are newline-separated inside the JSON string.</td></tr>
+          <tr><td><code>returnType</code>, <code>flags</code>, <code>opcodes</code></td><td>Optional return, access, and Dex opcode filters. Opcode names or decimal codes are checked for presence, not sequence.</td></tr>
+          <tr><td><code>selection</code>, <code>index</code></td><td>Choose matching methods; <code>index</code> is used only for <code>INDEX</code>.</td></tr>
+          <tr><td><code>action</code>, <code>value</code></td><td>The behavior to install and any value it needs.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Use <strong>Import JSON</strong> in the library. Import opens a draft for review and does not enable it automatically. You can also export a saved configuration from its menu. The <strong>Sources</strong> tab optionally loads HTTPS catalogs on request; no catalog is required for local JSON files.</p>
+    </section>
+
+    <section id="limits">
+      <div class="eyebrow">05 · Boundaries</div>
+      <h2>Know the limits before testing</h2>
+      <div class="grid two">
+        <div class="card"><h3>Supported target surface</h3><p>The runtime hooks Java methods found through reflection or DexKit. Constructors, abstract methods, and native methods are not installed. An exact class search examines methods declared on that class, not inherited methods.</p></div>
+        <div class="card"><h3>No direct view injection</h3><p>The current action set changes method results, arguments, or static boolean fields. It does not directly recolor a Compose component, insert a new button, or patch an XML layout. Such effects need a compatible target method and, in some cases, a new runtime action.</p></div>
+        <div class="card"><h3>Bounded documents</h3><p>One configuration contains 1–256 rules. At most 64 enabled configurations and 512 enabled rules fit in the runtime snapshot, which is limited to 256 KB. Imported documents are limited to 512 KB; the local library has an 8 MB limit.</p></div>
+        <div class="card"><h3>Search and version changes</h3><p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. The custom-hook runtime does not currently keep a persistent DexKit result cache or pin rules to an APK version. Obfuscated names and match indexes can change after updates.</p></div>
+      </div>
+      <div class="callout warn"><strong>Use narrow rules.</strong> A broad match or unconditional return can change every call to a method, remove required side effects, or leave a screen blank. Keep a copy of a known-working configuration. If an app misbehaves, disable the configuration in Umbra and force stop the target app before reopening it.</div>
+    </section>
+
+    <section id="logs">
+      <div class="eyebrow">06 · Verification</div>
+      <h2>Read the runtime evidence</h2>
+      <p>Enable <strong>LSP Logs</strong> in Umbra, restart the target, and filter the LSPosed module log by <code>Umbra-CustomHooks</code>. The runtime logs rule names and method signatures, not argument values, return values, or the imported JSON document.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Log event</th><th>What it proves</th></tr></thead>
+        <tbody>
+          <tr><td><code>Configuration …</code></td><td>The selected configuration was read in the target process.</td></tr>
+          <tr><td><code>matched N, selected N</code></td><td>Search and filters produced candidates. This is not yet installation.</td></tr>
+          <tr><td><code>installed on …</code></td><td>A hook handle was registered for the listed method.</td></tr>
+          <tr><td><code>First use: …</code></td><td>The hooked method was called at least once in this process.</td></tr>
+          <tr><td><code>skipped</code> / <code>unavailable</code></td><td>The rule failed to resolve, conflicted with another rule, or could not be installed.</td></tr>
+        </tbody>
+      </table></div>
+      <p>An installed hook may still have an unintended effect. Verify the app's actual behavior after the <code>First use</code> event. For a DexKit rule, start with <code>UNIQUE</code> and inspect the reported match count before trying a wider selection.</p>
+    </section>
+
+    <section id="questions">
+      <div class="eyebrow">07 · Common questions</div>
+      <h2>When something does not work</h2>
+      <details><summary>The library says “Enabled · synced to LSPosed,” but nothing changes.</summary><p>Check that the target package is in LSPosed scope, force stop and reopen it, then look for <code>matched</code>, <code>installed on</code>, and <code>First use</code> events. “Synced” only confirms that LSPosed received the configuration.</p></details>
+      <details><summary>DexKit found no unique method.</summary><p>Try a more distinctive string, specify the return type or parameter list, or use <code>Class → method</code> when the class is known. <code>UNIQUE</code> intentionally installs nothing when zero or multiple methods remain.</p></details>
+      <details><summary>The target shows a blank screen or crashes.</summary><p>Disable or delete the responsible configuration in Umbra, force stop the target, and reopen it. Check whether a <code>SKIP</code> or forced return removed required work. Test one changed rule at a time.</p></details>
+      <details><summary>Will a rule survive an app update?</summary><p>It can if its class, signature, or search evidence stays valid. There is no guarantee. Recheck the APK and the LSP Logs after every relevant target update, especially for obfuscated classes and <code>INDEX</code> selection.</p></details>
+      <details><summary>Can I use multiple packages in one configuration?</summary><p>Yes. Put one package per line in Umbra or include multiple entries in the JSON <code>packages</code> array. Each target must be in LSPosed scope. The same rules must make sense for each variant.</p></details>
+    </section>
+  </main>
+
+  <footer><div class="shell">Umbra · Custom hooks documentation for the <code>develop</code> branch. This page is self-contained and works without external scripts, fonts, or services.</div></footer>
+</body>
+</html>

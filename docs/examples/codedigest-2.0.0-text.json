@@ -1,0 +1,32 @@
+{
+  "format": "umbra.hooks",
+  "schemaVersion": 1,
+  "name": "CodeDigest 2.0.0 safe text test",
+  "packages": [
+    "com.codedigest.ix"
+  ],
+  "rules": [
+    {
+      "name": "Replace About link labels",
+      "lookup": "EXACT",
+      "owner": "Lx5;",
+      "method": "a",
+      "needle": "",
+      "parameters": "Ljava/lang/String;\nLf12;\nLr80;\nLz90;\nI",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public",
+        "static",
+        "final"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "ARGUMENTS",
+      "value": "{\"0\":\"Umbra hook active\"}",
+      "count": "5",
+      "opcodes": ""
+    }
+  ]
+}
