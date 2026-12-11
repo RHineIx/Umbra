@@ -80,6 +80,7 @@ fun UmbraScreen(
     readSpacebarSettings: () -> SpacebarSettings? = { null },
     saveSpacebarSettings: (SpacebarSettings) -> Boolean = { false },
     onUpdateClick: (AppUpdate) -> Unit = {},
+    onStudioClick: () -> Unit = {},
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var lastAutoExpandedTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -134,7 +135,7 @@ fun UmbraScreen(
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(homeScrollState).padding(24.dp)
+            Modifier.fillMaxSize().clearFocusOnBackground().safeDrawingPadding().verticalScroll(homeScrollState).padding(24.dp)
         ) {
             Column(Modifier.padding(vertical = 24.dp)) {
                 val appName = stringResource(R.string.app_name)
@@ -163,8 +164,8 @@ fun UmbraScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         elevation = CardDefaults.cardElevation(2.dp)
                     ) {
-                        SettingRow(R.string.title_lsp_logs, R.string.desc_enable_logs, state.logsEnabled,
-                            state.isServiceActive, onLogsChanged)
+                        SettingRow(R.string.title_lsp_logs, if (state.logSaveFailed) R.string.logs_save_failed else R.string.desc_enable_logs, state.logsEnabled,
+                            state.isServiceActive && !state.savingLogs, onLogsChanged)
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f))
                         SettingRow(R.string.title_hide_icon, R.string.desc_hide_icon, state.isIconHidden,
                             true, onHideIconChanged)
@@ -207,6 +208,19 @@ fun UmbraScreen(
                 tag = "google_play",
             ) {
                 GooglePlaySettingsContent(playScope)
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(onClick = onStudioClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Custom hooks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("Create rules and manage configurations", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
+                }
             }
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(

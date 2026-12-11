@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import io.github.libxposed.api.XposedModule
+import com.umbra.hooks.core.DexKitRuntime
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.result.FieldUsingType
@@ -54,18 +55,7 @@ internal object GooglePlayDiscovery {
 
     @JvmStatic fun discover(module: XposedModule, loader: ClassLoader, context: Context): GooglePlayRules.Mapping? {
         return try {
-            try {
-                System.loadLibrary("dexkit")
-            } catch (_: UnsatisfiedLinkError) {
-                System.load(File(module.moduleApplicationInfo.nativeLibraryDir,"libdexkit.so").absolutePath)
-            }
-            // When split APKs exist, search the full loader. Never replace an
-            // ambiguous loader result with a narrower base-only result.
-            val result=if (context.applicationInfo.splitSourceDirs.isNullOrEmpty()) {
-                DexKitBridge.create(context.applicationInfo.sourceDir).use { scan(it) }
-            } else {
-                DexKitBridge.create(loader,true).use { scan(it) }
-            }
+            val result = DexKitRuntime.open(module, context.applicationInfo, loader).use { scan(it) }
             module.log(Log.INFO,TAG,if (result == null) "DexKit: no unique semantic primary mapping"
                 else "DexKit: unique primary; checkout candidate=" + (result.checkout != null))
             result

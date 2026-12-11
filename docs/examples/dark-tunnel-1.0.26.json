@@ -1,0 +1,133 @@
+{
+  "format": "umbra.hooks",
+  "schemaVersion": 1,
+  "name": "Dark Tunnel 1.0.26 ad-call test",
+  "packages": [
+    "net.darktunnel.app"
+  ],
+  "rules": [
+    {
+      "name": "Block Banner Ads",
+      "lookup": "EXACT",
+      "owner": "Lcom/google/android/gms/ads/BaseAdView;",
+      "method": "loadAd",
+      "needle": "",
+      "parameters": "Lcom/google/android/gms/ads/AdRequest;",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "1",
+      "opcodes": ""
+    },
+    {
+      "name": "Block Interstitial Ads",
+      "lookup": "EXACT",
+      "owner": "Lcom/google/android/gms/ads/interstitial/InterstitialAd;",
+      "method": "load",
+      "needle": "",
+      "parameters": "Landroid/content/Context;\nLjava/lang/String;\nLcom/google/android/gms/ads/AdRequest;\nLcom/google/android/gms/ads/interstitial/InterstitialAdLoadCallback;",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public",
+        "static"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "4",
+      "opcodes": ""
+    },
+    {
+      "name": "Block App Open Ads",
+      "lookup": "EXACT",
+      "owner": "Lcom/google/android/gms/ads/appopen/AppOpenAd;",
+      "method": "load",
+      "needle": "",
+      "parameters": "Landroid/content/Context;\nLjava/lang/String;\nLcom/google/android/gms/ads/AdRequest;\nLcom/google/android/gms/ads/appopen/AppOpenAd$AppOpenAdLoadCallback;",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public",
+        "static"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "4",
+      "opcodes": ""
+    },
+    {
+      "name": "Block Native Ads",
+      "lookup": "EXACT",
+      "owner": "Lcom/google/android/gms/ads/AdLoader;",
+      "method": "loadAd",
+      "needle": "",
+      "parameters": "Lcom/google/android/gms/ads/AdRequest;",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "1",
+      "opcodes": ""
+    },
+    {
+      "name": "Block Native Batch Ads",
+      "lookup": "EXACT",
+      "owner": "Lcom/google/android/gms/ads/AdLoader;",
+      "method": "loadAds",
+      "needle": "",
+      "parameters": "Lcom/google/android/gms/ads/AdRequest;\nI",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "2",
+      "opcodes": ""
+    },
+    {
+      "name": "Remove Banner Layout Space",
+      "lookup": "EXACT",
+      "owner": "Lˑﹶ/ʻ;",
+      "method": "ʻ",
+      "needle": "",
+      "parameters": "Lʻʾ/ᵎ;\nLcom/google/android/gms/ads/AdSize;\nLˎˎ/ـ;\nI",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "public",
+        "static"
+      ],
+      "selection": "ALL",
+      "index": "",
+      "action": "SKIP",
+      "value": "",
+      "count": "4",
+      "opcodes": ""
+    }
+  ]
+}

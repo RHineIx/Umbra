@@ -1,0 +1,118 @@
+{
+  "packages": [
+    "net.darktunnel.app"
+  ],
+  "config": {
+    "methods": [
+      {
+        "name": "Block Banner Ads",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lcom/google/android/gms/ads/BaseAdView;",
+          "name": "loadAd",
+          "returns": "V",
+          "parameters": [
+            "Lcom/google/android/gms/ads/AdRequest;"
+          ],
+          "accessFlags": [
+            "PUBLIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      },
+      {
+        "name": "Block Interstitial Ads",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lcom/google/android/gms/ads/interstitial/InterstitialAd;",
+          "name": "load",
+          "returns": "V",
+          "parameters": [
+            "Landroid/content/Context;",
+            "Ljava/lang/String;",
+            "Lcom/google/android/gms/ads/AdRequest;",
+            "Lcom/google/android/gms/ads/interstitial/InterstitialAdLoadCallback;"
+          ],
+          "accessFlags": [
+            "PUBLIC",
+            "STATIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      },
+      {
+        "name": "Block App Open Ads",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lcom/google/android/gms/ads/appopen/AppOpenAd;",
+          "name": "load",
+          "returns": "V",
+          "parameters": [
+            "Landroid/content/Context;",
+            "Ljava/lang/String;",
+            "Lcom/google/android/gms/ads/AdRequest;",
+            "Lcom/google/android/gms/ads/appopen/AppOpenAd$AppOpenAdLoadCallback;"
+          ],
+          "accessFlags": [
+            "PUBLIC",
+            "STATIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      },
+      {
+        "name": "Block Native Ads",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lcom/google/android/gms/ads/AdLoader;",
+          "name": "loadAd",
+          "returns": "V",
+          "parameters": [
+            "Lcom/google/android/gms/ads/AdRequest;"
+          ],
+          "accessFlags": [
+            "PUBLIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      },
+      {
+        "name": "Block Native Batch Ads",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lcom/google/android/gms/ads/AdLoader;",
+          "name": "loadAds",
+          "returns": "V",
+          "parameters": [
+            "Lcom/google/android/gms/ads/AdRequest;",
+            "I"
+          ],
+          "accessFlags": [
+            "PUBLIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      },
+      {
+        "name": "Remove Banner Layout Space",
+        "action": "RETURN_NULL",
+        "matcher": {
+          "definingClass": "Lˑﹶ/ʻ;",
+          "name": "ʻ",
+          "returns": "V",
+          "parameters": [
+            "Lʻʾ/ᵎ;",
+            "Lcom/google/android/gms/ads/AdSize;",
+            "Lˎˎ/ـ;",
+            "I"
+          ],
+          "accessFlags": [
+            "PUBLIC",
+            "STATIC"
+          ],
+          "methodMatchSelect": "all"
+        }
+      }
+    ]
+  }
+}

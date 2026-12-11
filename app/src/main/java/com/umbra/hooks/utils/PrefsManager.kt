@@ -12,8 +12,7 @@ object PrefsManager {
         if (service == null) return false
         return try {
             val prefs = service.getRemotePreferences(Constants.PREFS_FILE)
-            prefs.edit().putInt(key, value).apply()
-            true
+            prefs.edit().putInt(key, value).commit()
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to write int to remote prefs. Key: $key", e)
             false

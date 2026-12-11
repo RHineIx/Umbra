@@ -3,6 +3,13 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val keystorePropertiesFile = file("keystore.properties")
+val localSigning = if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.readLines()
+        .filter { '=' in it }
+        .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+} else emptyMap()
+
 android {
     namespace = "com.umbra.hooks"
     compileSdk = 37
@@ -13,10 +20,10 @@ android {
         targetSdk = 37
         versionCode = project.findProperty("APP_VERSION_CODE")?.toString()?.toInt()
             ?: System.getenv("APP_VERSION_CODE")?.toInt()
-            ?: 30215
+            ?: 34103
         versionName = project.findProperty("APP_VERSION_NAME")?.toString()
             ?: System.getenv("APP_VERSION_NAME")
-            ?: "3.8.3"
+            ?: "3.11.3"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -29,12 +36,12 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystoreFile = file("keystore.jks")
-            if (keystoreFile.exists()) {
-                storeFile = keystoreFile
-                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
-                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            val key = file(localSigning["storeFile"]?.takeIf { it.isNotBlank() } ?: "keystore.jks")
+            if (key.isFile) {
+                storeFile = key
+                storePassword = localSigning["storePassword"]?.takeIf { it.isNotBlank() } ?: System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = localSigning["keyAlias"]?.takeIf { it.isNotBlank() } ?: System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = localSigning["keyPassword"]?.takeIf { it.isNotBlank() } ?: System.getenv("SIGNING_KEY_PASSWORD")
             }
         }
     }
@@ -47,7 +54,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (file("keystore.jks").exists()) {
+            if (signingConfigs.getByName("release").storeFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -99,33 +106,5 @@ dependencies {
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }
-
-// ACS_SIGNING_CONFIG_START
-val keystorePropertiesFile = file("keystore.properties")
-val acsProps = if (keystorePropertiesFile.exists()) {
-    keystorePropertiesFile.readLines()
-        .filter { '=' in it }
-        .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
-} else emptyMap()
-
-android {
-    signingConfigs {
-        maybeCreate("release").apply {
-            val sf = acsProps["storeFile"]
-            val sp = acsProps["storePassword"]
-            val ka = acsProps["keyAlias"]
-            val kp = acsProps["keyPassword"]
-            if (!sf.isNullOrBlank()) storeFile = file(sf)
-            if (!sp.isNullOrBlank()) storePassword = sp
-            if (!ka.isNullOrBlank()) keyAlias = ka
-            if (!kp.isNullOrBlank()) keyPassword = kp
-        }
-    }
-    buildTypes {
-        getByName("release") {
-            signingConfig = signingConfigs.getByName("release")
-        }
-    }
-}
-// ACS_SIGNING_CONFIG_END

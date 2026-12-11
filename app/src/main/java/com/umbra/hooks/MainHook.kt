@@ -3,6 +3,8 @@ package com.umbra.hooks
 import android.annotation.SuppressLint
 import android.util.Log
 import com.umbra.hooks.apps.GooglePlayHook
+import com.umbra.hooks.studio.CustomHookEngine
+import com.umbra.hooks.studio.StudioDiagnostics
 import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
 import com.umbra.hooks.apps.PydroidHook
@@ -75,12 +77,22 @@ class MainHook : XposedModule() {
     }
 
     // Play Store uses the final package class loader, rather than the initial loader.
+    private val customHooks = mutableMapOf<String, CustomHookEngine>()
     private var googlePlayHook: GooglePlayHook? = null
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
-        if (param.packageName != GooglePlayHook.PACKAGE) return
         synchronized(lifecycleLock) {
-            if (retired || googlePlayHook != null) return
+            if (retired) return
+            if (param.packageName !in customHooks) {
+                val engine = CustomHookEngine()
+                try {
+                    if (engine.install(this, param)) customHooks[param.packageName] = engine
+                } catch (error: Throwable) {
+                    engine.detach()
+                    log(Log.ERROR, StudioDiagnostics.TAG, "[${param.packageName}] Runtime initialization failed", error)
+                }
+            }
+            if (param.packageName != GooglePlayHook.PACKAGE || googlePlayHook != null) return
             val hook = GooglePlayHook(this)
             googlePlayHook = hook
             try {
@@ -100,6 +112,8 @@ class MainHook : XposedModule() {
             retired = true
             runCatching { googlePlayHook?.detachAll() }
             googlePlayHook = null
+            customHooks.values.forEach { runCatching { it.detach() } }
+            customHooks.clear()
             activeHooks.values.forEach { runCatching { it.detachAll() } }
             activeHooks.clear()
             updateDialogs.values.forEach { runCatching { it.detach() } }

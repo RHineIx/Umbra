@@ -11,7 +11,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.umbra.hooks.studio.HookStudio
+import com.umbra.hooks.studio.StudioLibrary
 import com.umbra.hooks.ui.MainViewModel
 import com.umbra.hooks.ui.ScopePackages
 import com.umbra.hooks.ui.ScopeStatus
@@ -27,6 +43,7 @@ import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private val studio: StudioLibrary by viewModels()
     private var installedVersion = "Unknown"
 
     companion object {
@@ -39,13 +56,13 @@ class MainActivity : ComponentActivity() {
             override fun onServiceBind(service: XposedService) {
                 xposedService = service
                 activityRef.get()?.let { activity ->
-                    activity.runOnUiThread { activity.viewModel.updateServiceStatus(service) }
+                    activity.runOnUiThread { activity.updateFramework(service) }
                 }
             }
             override fun onServiceDied(service: XposedService) {
                 xposedService = null
                 activityRef.get()?.let { activity ->
-                    activity.runOnUiThread { activity.viewModel.updateServiceStatus(null) }
+                    activity.runOnUiThread { activity.updateFramework(null) }
                 }
             }
         }
@@ -59,47 +76,59 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
             UmbraTheme {
-                UmbraScreen(
-                    state = state,
-                    version = installedVersion,
-                    onUpdateClick = { update ->
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url))) }
-                    },
-                    onLogsChanged = viewModel::toggleLogs,
-                    onHideIconChanged = ::toggleLauncherIcon,
-                    onDeveloperClick = {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/RHineIx"))) }
-                            .onFailure { toast(R.string.toast_link_unavailable) }
-                    },
-                    readClipboardSettings = {
-                        val service = xposedService
-                        if (service == null || !canEditGboard()) {
-                            null
-                        } else {
-                            PrefsManager.getInt(service, Constants.KEY_GBOARD_CLIPBOARD_LIMIT, Constants.DEFAULT_GBOARD_CLIPBOARD_LIMIT) to
-                                PrefsManager.getInt(service, Constants.KEY_GBOARD_CLIPBOARD_RETENTION_DAYS, Constants.DEFAULT_GBOARD_CLIPBOARD_RETENTION_DAYS)
-                        }
-                    },
-                    saveClipboardSettings = { limit, days ->
-                        canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardClipboardSettings(xposedService, limit, days))
-                    },
-                    readSpacebarSettings = {
-                        val service = xposedService
-                        if (service == null || !canEditGboard()) {
-                            null
-                        } else {
-                            SpacebarSettings(
-                                enabled = PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_ENABLED, 0) == 1,
-                                icon = SpacebarIcon.fromId(PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_ICON, SpacebarIcon.GOOGLE.id)),
-                                customImage = PrefsManager.getString(service, Constants.KEY_GBOARD_SPACEBAR_CUSTOM_IMAGE),
-                                customTint = PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_CUSTOM_TINT, 0) == 1,
-                            )
-                        }
-                    },
-                    saveSpacebarSettings = { settings ->
-                        canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardSpacebarSettings(xposedService, settings))
-                    },
-                )
+                var showStudio by rememberSaveable { mutableStateOf(false) }
+                Box(Modifier.fillMaxSize()) {
+                    UmbraScreen(
+                        onStudioClick = { showStudio = true },
+                        state = state,
+                        version = installedVersion,
+                        onUpdateClick = { update ->
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url))) }
+                        },
+                        onLogsChanged = viewModel::toggleLogs,
+                        onHideIconChanged = ::toggleLauncherIcon,
+                        onDeveloperClick = {
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/RHineIx"))) }
+                                .onFailure { toast(R.string.toast_link_unavailable) }
+                        },
+                        readClipboardSettings = {
+                            val service = xposedService
+                            if (service == null || !canEditGboard()) {
+                                null
+                            } else {
+                                PrefsManager.getInt(service, Constants.KEY_GBOARD_CLIPBOARD_LIMIT, Constants.DEFAULT_GBOARD_CLIPBOARD_LIMIT) to
+                                    PrefsManager.getInt(service, Constants.KEY_GBOARD_CLIPBOARD_RETENTION_DAYS, Constants.DEFAULT_GBOARD_CLIPBOARD_RETENTION_DAYS)
+                            }
+                        },
+                        saveClipboardSettings = { limit, days ->
+                            canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardClipboardSettings(xposedService, limit, days))
+                        },
+                        readSpacebarSettings = {
+                            val service = xposedService
+                            if (service == null || !canEditGboard()) {
+                                null
+                            } else {
+                                SpacebarSettings(
+                                    enabled = PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_ENABLED, 0) == 1,
+                                    icon = SpacebarIcon.fromId(PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_ICON, SpacebarIcon.GOOGLE.id)),
+                                    customImage = PrefsManager.getString(service, Constants.KEY_GBOARD_SPACEBAR_CUSTOM_IMAGE),
+                                    customTint = PrefsManager.getInt(service, Constants.KEY_GBOARD_SPACEBAR_CUSTOM_TINT, 0) == 1,
+                                )
+                            }
+                        },
+                        saveSpacebarSettings = { settings ->
+                            canEditGboard() && handleGboardSettingsSaved(PrefsManager.putGboardSpacebarSettings(xposedService, settings))
+                        },
+                    )
+                    AnimatedVisibility(
+                        visible = showStudio,
+                        enter = slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(120)),
+                        exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(120)),
+                        label = "Custom hooks entrance",
+                    ) {
+                        HookStudio(studio) { showStudio = false }
+                    }
+                }
             }
         }
     }
@@ -119,7 +148,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         viewModel.checkLauncherIconState(this)
-        viewModel.updateServiceStatus(xposedService)
+        updateFramework(xposedService)
+    }
+
+    private fun updateFramework(service: XposedService?) {
+        viewModel.updateServiceStatus(service)
+        studio.connect(service)
     }
 
     override fun onDestroy() {

@@ -1,0 +1,107 @@
+package com.umbra.hooks.studio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.json.JSONObject
+import java.io.File
+
+class CustomHookEngineTest {
+    class Target {
+        fun work(value: Int): String = value.toString()
+        fun work(value: String): String = value
+        fun pair(left: Int, right: String): String = "$left$right"
+        fun flag(): Boolean = true
+        fun nothing() {}
+    }
+
+    private val engine = CustomHookEngine()
+
+    @Test fun exactSignatureFiltersOverloads() {
+        val rule = HookRule(name = "Integer overload", owner = Target::class.java.name, method = "work",
+            returnType = "Ljava/lang/String;", parameters = "I", matchParameters = true,
+            flags = setOf("public"))
+        val overloads = Target::class.java.declaredMethods.filter { it.name == "work" }
+        assertEquals(1, overloads.count { engine.matches(rule, it) })
+        assertTrue(engine.matches(rule, overloads.single { it.parameterTypes.single() == Int::class.javaPrimitiveType }))
+        assertFalse(engine.matches(rule.copy(returnType = "V"), overloads.first()))
+    }
+
+    @Test fun consecutiveParametersAndSelectionStayBounded() {
+        val method = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        val rule = HookRule(name = "Pair", owner = Target::class.java.name, method = "pair",
+            parameters = "Ljava/lang/String;", matchParameters = true, consecutive = true)
+        assertTrue(engine.matches(rule, method))
+        assertFalse(engine.matches(rule.copy(consecutive = false), method))
+        assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.UNIQUE), listOf(method)))
+        assertTrue(engine.select(rule.copy(selection = Selection.UNIQUE), listOf(method, method)).isEmpty())
+        assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.INDEX, index = "1"), listOf(method, method)))
+    }
+
+    @Test fun actionsRespectReturnTypesAndArgumentRanges() {
+        val flag = Target::class.java.getDeclaredMethod("flag")
+        val nothing = Target::class.java.getDeclaredMethod("nothing")
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        assertEquals(false, engine.prepare(HookRule(action = Action.FALSE), flag))
+        assertEquals(null, engine.prepare(HookRule(action = Action.SKIP), nothing))
+        try {
+            engine.prepare(HookRule(action = Action.NULL), flag)
+            throw AssertionError("Null was accepted for a primitive return")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(listOf(5, "new"), engine.changeArguments(arrayOf(1, "old"), pair, """{"0":5,"1":"new"}""").toList())
+        try {
+            engine.changeArguments(arrayOf(1, "old"), pair, """{"0":1.5}""")
+            throw AssertionError("Fractional value was accepted for an integer")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun fallbackAndSignatureRulesRequireCompleteEvidence() {
+        val rule = HookRule(name = "Banner", lookup = Lookup.AUTO, owner = Target::class.java.name,
+            method = "work", needle = "banner", returnType = "Ljava/lang/String;",
+            parameters = "I", matchParameters = true, action = Action.NULL)
+        assertEquals(null, rule.problem())
+        assertEquals(listOf(Lookup.EXACT, Lookup.TEXT, Lookup.SIGNATURE), RuleSearch.steps(rule))
+        assertTrue(rule.copy(needle = "").problem() != null)
+        assertTrue(rule.copy(returnType = "").problem() != null)
+        assertTrue(rule.copy(consecutive = true).problem() != null)
+        assertEquals(null, rule.copy(lookup = Lookup.SIGNATURE, parameters = "", count = "0").problem())
+    }
+
+    @Test fun signatureWildcardPreservesKnownParameterPositions() {
+        val rule = HookRule(name = "Ad layout", lookup = Lookup.SIGNATURE,
+            returnType = "Ljava/lang/String;", parameters = "*\nLjava/lang/String;",
+            matchParameters = true, count = "2", action = Action.NULL)
+        assertEquals(null, rule.problem())
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        assertTrue(engine.matches(rule, pair))
+        assertFalse(engine.matches(rule.copy(parameters = "Ljava/lang/String;\n*"), pair))
+    }
+
+    @Test fun adaptiveDarkTunnelFileImports() {
+        val path = listOf(File("docs/examples/dark-tunnel-adaptive.json"),
+            File("../docs/examples/dark-tunnel-adaptive.json")).first(File::isFile)
+        val config = HookConfig.parse(JSONObject(path.readText()))
+        assertEquals(listOf("net.darktunnel.app"), config.targets())
+        assertEquals(6, config.rules.size)
+        assertEquals(Lookup.SIGNATURE, config.rules.last().lookup)
+        assertEquals(Selection.UNIQUE, config.rules.last().selection)
+    }
+
+    @Test fun afterActionChecksResultCompatibility() {
+        val flag = Target::class.java.getDeclaredMethod("flag")
+        val nothing = Target::class.java.getDeclaredMethod("nothing")
+        assertEquals(null, HookRule(name = "After", owner = Target::class.java.name,
+            method = "flag", action = Action.AFTER, value = "false").problem())
+        engine.prepare(HookRule(action = Action.AFTER, value = "false"), flag)
+        try {
+            engine.prepare(HookRule(action = Action.AFTER, value = "null"), flag)
+            throw AssertionError("Null was accepted for a primitive result")
+        } catch (_: IllegalArgumentException) { }
+        assertFalse(HookRule(action = Action.AFTER, returnType = "V").allows(Action.AFTER))
+        try {
+            engine.prepare(HookRule(action = Action.AFTER, value = "true"), nothing)
+            throw AssertionError("After action was accepted for a void method")
+        } catch (_: IllegalArgumentException) { }
+    }
+}

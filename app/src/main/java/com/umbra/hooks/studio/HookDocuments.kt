@@ -1,0 +1,211 @@
+package com.umbra.hooks.studio
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal enum class Lookup(val label: String) {
+    EXACT("Class & name"), TEXT("DexKit text"), CLASS_FIRST("Class → method"),
+    SIGNATURE("DexKit signature"), AUTO("Exact → text → signature")
+}
+
+internal enum class Selection(val label: String) {
+    UNIQUE("Unique match"), FIRST("First"), LAST("Last"), ALL("All"), INDEX("By index")
+}
+
+internal enum class Action(val label: String) {
+    SKIP("Skip void method"), NULL("Return null"), TRUE("Return true"), FALSE("Return false"),
+    INT("Return integer"), LONG("Return long"), TEXT("Return text"), FIELDS("Set static flags"), ARGUMENTS("Change arguments"),
+    BEFORE("Before · change arguments"), AFTER("After · replace result")
+}
+
+private fun isIdentifier(name: String): Boolean {
+    if (name.isEmpty() || !Character.isJavaIdentifierStart(name.codePointAt(0))) return false
+    return name.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
+}
+
+private fun isClassName(name: String): Boolean = name.split('.').all(::isIdentifier)
+private val packageName = Regex("""[A-Za-z][\w]*(\.[A-Za-z][\w]*)+""")
+
+internal data class HookRule(
+    val name: String = "",
+    val lookup: Lookup = Lookup.EXACT,
+    val owner: String = "",
+    val method: String = "",
+    val needle: String = "",
+    val parameters: String = "",
+    val matchParameters: Boolean = false,
+    val consecutive: Boolean = false,
+    val returnType: String = "",
+    val flags: Set<String> = emptySet(),
+    val selection: Selection = Selection.UNIQUE,
+    val index: String = "",
+    val action: Action = Action.SKIP,
+    val value: String = "",
+    val count: String = "",
+    val opcodes: String = "",
+) {
+    fun problem(): String? {
+        val normalizedClass = owner.trim().removePrefix("L").takeIf { owner.trim().endsWith(';') }
+            ?.removeSuffix(";")?.replace('/', '.') ?: owner.trim()
+        if (name.isBlank()) return "Give this rule a name."
+        if (count.isNotEmpty() && (count.toIntOrNull() ?: -1) < 0) return "Enter a non-negative parameter count."
+        if (matchParameters && count.isNotEmpty()) {
+            val n = parameters.lineSequence().count(String::isNotBlank)
+            if (consecutive && n > count.toInt() || !consecutive && n != count.toInt()) return "Parameter count conflicts with the signature."
+        }
+        if (action == Action.FIELDS && (value.isBlank() || value.lines().any { !Regex("""[A-Za-z_$][\w$]*=(true|false)""").matches(it.trim()) }))
+            return "Enter one field=true or field=false assignment per line."
+        if (action == Action.ARGUMENTS || action == Action.BEFORE) {
+            val args = runCatching { JSONObject(value) }.getOrNull() ?: return "Enter a JSON object of argument values."
+            if (args.length() == 0 || args.keys().asSequence().any { key ->
+                (key.toIntOrNull() ?: -1) < 0 || (count.isNotEmpty() && key.toInt() >= count.toInt()) ||
+                    args.get(key) is JSONObject || args.get(key) is JSONArray
+            }) return "Use zero-based argument indexes and simple JSON values."
+        }
+        if (lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO) && !isClassName(normalizedClass))
+            return "Enter a valid class name or descriptor."
+        if (lookup in setOf(Lookup.EXACT, Lookup.AUTO) && !isIdentifier(method.trim())) return "Enter a method name."
+        if (lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO) && needle.isBlank()) return "Enter the text to match."
+        if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && (!matchParameters || consecutive ||
+                (parameters.isBlank() && count != "0") || returnType.isBlank()))
+            return "Signature search needs a return type and a complete parameter list. For no parameters, set count to 0."
+        if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && count.isNotBlank() && count.toIntOrNull() != parameters.lineSequence().count(String::isNotBlank))
+            return "Parameter count conflicts with the signature."
+        if (selection == Selection.INDEX && (index.toIntOrNull() ?: -1) < 0) return "Enter a non-negative match index."
+        if (matchParameters && parameters.lineSequence().filter(String::isNotBlank).any {
+                it.trim() != "*" && !validType(it.trim(), false) })
+            return "Use one Java type or JVM descriptor per line."
+        if (matchParameters && consecutive && parameters.isBlank()) return "Enter at least one consecutive parameter type."
+        if (flags.count { it in setOf("public", "protected", "private") } > 1) return "Choose only one visibility."
+        if (returnType.isNotBlank() && !validType(returnType.trim(), true)) return "Enter a valid return type."
+        if (!allows(action)) return "The selected action is incompatible with the return type."
+        if (action == Action.INT && value.toIntOrNull() == null) return "Enter a 32-bit integer."
+        if (action == Action.LONG && value.toLongOrNull() == null) return "Enter a 64-bit integer."
+        if (action == Action.AFTER && !validAfterValue(value)) return "Enter a JSON result value or a constructor object with class and args."
+        return null
+    }
+
+    fun allows(candidate: Action): Boolean {
+        val type = returnType.trim()
+        if (type.isEmpty()) return true
+        return when (candidate) {
+            Action.FIELDS, Action.ARGUMENTS, Action.BEFORE -> true
+            Action.AFTER -> type !in setOf("void", "V")
+            Action.SKIP -> type in setOf("void", "V")
+            Action.NULL -> type !in primitives
+            Action.TRUE, Action.FALSE -> type in setOf("boolean", "Z")
+            Action.INT -> type in setOf("int", "I")
+            Action.LONG -> type in setOf("long", "J")
+            Action.TEXT -> type in setOf("java.lang.String", "Ljava/lang/String;")
+        }
+    }
+
+    fun json() = JSONObject().put("name", name).put("lookup", lookup.name)
+        .put("owner", owner).put("method", method).put("needle", needle)
+        .put("parameters", parameters).put("matchParameters", matchParameters).put("consecutive", consecutive)
+        .put("returnType", returnType).put("flags", JSONArray(flags.sorted()))
+        .put("selection", selection.name).put("index", index).put("action", action.name).put("value", value).put("count", count).put("opcodes", opcodes)
+
+    companion object {
+        val allowedFlags = listOf("public", "protected", "private", "static", "final")
+        private val primitives = setOf("void","V","boolean","Z","int","I","long","J","short","S","byte","B","char","C","float","F","double","D")
+        private fun validAfterValue(input: String): Boolean = runCatching {
+            val wrapper = JSONObject("{\"result\":$input}")
+            val result = wrapper.get("result")
+            result !is JSONArray && (result !is JSONObject ||
+                (result.optString("class").isNotBlank() && result.optJSONArray("args") != null &&
+                    result.keys().asSequence().all { it == "class" || it == "args" }))
+        }.getOrDefault(false)
+        private fun validType(input: String, allowVoid: Boolean): Boolean {
+            val base = input.trimStart('[').replace(Regex("""(\[\])+$"""), "")
+            if (base in setOf("V", "void")) return allowVoid && input == base
+            if (base in primitives) return true
+            val clean = if (base.startsWith("L") && base.endsWith(";"))
+                base.substring(1, base.lastIndex).replace('/', '.') else base
+            return isClassName(clean)
+        }
+
+        fun from(j: JSONObject): HookRule {
+            val flags = strings(j.getJSONArray("flags")).toSet()
+            require(flags.all { it in allowedFlags }) { "Unknown access flag." }
+            return HookRule(j.getString("name"), Lookup.valueOf(j.getString("lookup")),
+                j.getString("owner"), j.getString("method"), j.getString("needle"),
+                j.getString("parameters"), j.getBoolean("matchParameters"), j.getBoolean("consecutive"),
+                j.getString("returnType"), flags, Selection.valueOf(j.getString("selection")),
+                j.getString("index"), Action.valueOf(j.getString("action")), j.getString("value"), j.optString("count"), j.optString("opcodes"))
+        }
+    }
+}
+
+internal fun strings(a: JSONArray) = (0 until a.length()).map(a::getString)
+
+internal data class HookConfig(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val packages: String = "",
+    val rules: List<HookRule> = emptyList(),
+    val selected: Boolean = false,
+) {
+    fun targets() = packages.lines().map(String::trim).filter(String::isNotEmpty).distinct()
+    fun problem(): String? {
+        if (name.isBlank()) return "Give this configuration a name."
+        if (targets().isEmpty() || targets().any { !packageName.matches(it) }) return "Enter a valid app package on each line."
+        if (rules.isEmpty()) return "Add at least one rule."
+        for ((i, rule) in rules.withIndex()) rule.problem()?.let { return "Rule ${i + 1}: $it" }
+        return null
+    }
+
+    fun json() = JSONObject().put("format", "umbra.hooks").put("schemaVersion", 1)
+        .put("name", name.trim()).put("packages", JSONArray(targets()))
+        .put("rules", JSONArray().also { a -> rules.forEach { a.put(it.json()) } })
+
+    companion object {
+        fun importDocument(j: JSONObject): HookConfig {
+            if (j.has("format") || !j.has("config")) return parse(j)
+            val config = j.getJSONObject("config")
+            require(config.keys().asSequence().all { it == "methods" }) { "Unsupported configuration fields." }
+            val methods = config.getJSONArray("methods")
+            require(methods.length() in 1..256) { "Expected between 1 and 256 method rules." }
+            val targets = strings(j.getJSONArray("packages")).joinToString("\n")
+            val rules = (0 until methods.length()).map { i ->
+                val item = methods.getJSONObject(i)
+                val matcher = item.getJSONObject("matcher")
+                val supported = setOf("definingClass", "name", "returns", "parameters", "accessFlags", "methodMatchSelect")
+                require(item.keys().asSequence().all { it in setOf("name", "action", "matcher") } &&
+                        matcher.keys().asSequence().all { it in supported }) { "Rule ${i + 1} has unsupported options." }
+                require(item.getString("action") == "RETURN_NULL") { "Unsupported action in rule ${i + 1}." }
+                val type = matcher.getString("returns")
+                val flags = strings(matcher.getJSONArray("accessFlags")).map(String::lowercase).toSet()
+                require(flags.all { it in HookRule.allowedFlags }) { "Unknown access flag in rule ${i + 1}." }
+                val selected = when (matcher.getString("methodMatchSelect")) {
+                    "all" -> Selection.ALL
+                    "first" -> Selection.FIRST
+                    "last" -> Selection.LAST
+                    else -> throw IllegalArgumentException("Unsupported match selection in rule ${i + 1}.")
+                }
+                HookRule(name = item.getString("name"), owner = matcher.getString("definingClass"),
+                    method = matcher.getString("name"), returnType = type,
+                    parameters = strings(matcher.getJSONArray("parameters")).joinToString("\n"),
+                    matchParameters = true, flags = flags, selection = selected,
+                    action = if (type == "V" || type == "void") Action.SKIP else Action.NULL)
+            }
+            val imported = HookConfig(name = j.optString("name").ifBlank { targets.substringBefore('\n') },
+                packages = targets, rules = rules)
+            imported.problem()?.let { throw IllegalArgumentException(it) }
+            return imported
+        }
+
+        fun parse(j: JSONObject): HookConfig {
+            require(j.optString("format") == "umbra.hooks" && j.optInt("schemaVersion") == 1) {
+                "Choose an Umbra configuration in format umbra.hooks, version 1."
+            }
+            val rules = j.getJSONArray("rules")
+            require(rules.length() in 1..256) { "A configuration supports up to 256 rules." }
+            val config = HookConfig(name = j.getString("name"), packages = strings(j.getJSONArray("packages")).joinToString("\n"),
+                rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) })
+            config.problem()?.let { throw IllegalArgumentException(it) }
+            return config
+        }
+    }
+}

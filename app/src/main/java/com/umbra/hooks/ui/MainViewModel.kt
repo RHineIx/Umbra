@@ -28,6 +28,8 @@ class MainViewModel : ViewModel() {
         val frameworkVersion: String? = null,
         val frameworkVersionCode: Long? = null,
         val logsEnabled: Boolean = false,
+        val savingLogs: Boolean = false,
+        val logSaveFailed: Boolean = false,
         val isIconHidden: Boolean = false,
         val availableUpdate: AppUpdate? = null,
         val scopePackages: Set<String>? = null,
@@ -41,6 +43,7 @@ class MainViewModel : ViewModel() {
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     private var xposedService: XposedService? = null
+    private var logRevision = 0L
     private var scopeJob: Job? = null
     private var updateJob: Job? = null
     private var nextUpdateCheckAt = 0L
@@ -73,17 +76,21 @@ class MainViewModel : ViewModel() {
     fun updateServiceStatus(service: XposedService?) {
         scopeJob?.cancel()
         val changed = xposedService !== service
+        if (changed) logRevision++
+        val revision = logRevision
         xposedService = service
         if (service == null) {
             _uiState.update {
                 it.copy(isServiceActive = false, frameworkName = null, frameworkVersion = null,
-                    frameworkVersionCode = null, scopePackages = null, isScopeChecking = false)
+                    frameworkVersionCode = null, scopePackages = null, isScopeChecking = false,
+                    savingLogs = false, logsEnabled = false, logSaveFailed = false)
             }
             return
         }
 
         _uiState.update {
             it.copy(isServiceActive = true, isScopeChecking = true,
+                savingLogs = !changed && it.savingLogs, logSaveFailed = !changed && it.logSaveFailed,
                 scopePackages = if (changed) null else it.scopePackages)
         }
         scopeJob = viewModelScope.launch {
@@ -99,20 +106,24 @@ class MainViewModel : ViewModel() {
             _uiState.update {
                 it.copy(scopePackages = snapshot.first, isScopeChecking = false,
                     frameworkName = snapshot.second?.first, frameworkVersion = snapshot.second?.second,
-                    frameworkVersionCode = snapshot.second?.third, logsEnabled = snapshot.third)
+                    frameworkVersionCode = snapshot.second?.third, logsEnabled = if (logRevision == revision && !it.savingLogs) snapshot.third else it.logsEnabled)
             }
         }
     }
 
     fun toggleLogs(enabled: Boolean) {
         val service = xposedService ?: return
-        
-        _uiState.update { it.copy(logsEnabled = enabled) }
-        
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
+        if (uiState.value.savingLogs) return
+        logRevision++
+        _uiState.update { it.copy(savingLogs = true, logSaveFailed = false) }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
                 PrefsManager.putInt(service, Constants.KEY_GLOBAL_LOGS, if (enabled) 1 else 0)
-            } catch (_: Throwable) {
+            }
+            if (xposedService === service) {
+                logRevision++
+                _uiState.update { it.copy(savingLogs = false, logsEnabled = if (saved) enabled else it.logsEnabled,
+                    logSaveFailed = !saved) }
             }
         }
     }

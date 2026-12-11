@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import com.umbra.hooks.core.BaseDynamicHook
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
+import com.umbra.hooks.core.DexKitRuntime
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.wrap.DexMethod
 import android.content.SharedPreferences
@@ -118,12 +119,7 @@ class GboardHook : BaseDynamicHook() {
         // A cached method can resolve but still fail to hook. Clear the stale
         // pair and rediscover immediately instead of waiting for another launch.
         clearCache(cache)
-        try {
-            System.loadLibrary("dexkit")
-        } catch (_: UnsatisfiedLinkError) {
-            System.load(File(xposedModule.moduleApplicationInfo.nativeLibraryDir, "libdexkit.so").absolutePath)
-        }
-        DexKitBridge.create(targetClassLoader, true).use { bridge ->
+        DexKitRuntime.open(xposedModule, context.applicationInfo, targetClassLoader, fullLoader = true).use { bridge ->
             performSearchSynchronous(bridge, cache)
         }
         if (dynamicReady.get()) {
