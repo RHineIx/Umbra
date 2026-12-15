@@ -135,7 +135,7 @@ class CustomHookEngineTest {
         assertEquals(1, fields.size)
         assertEquals(Base::class.java, fields.single().first.declaringClass)
         assertEquals(true, fields.single().second)
-        fields.single().first.setBoolean(null, fields.single().second)
+        fields.single().first.setBoolean(null, fields.single().second as Boolean)
         assertTrue(Base.inheritedFlag)
         Base.inheritedFlag = false
     }
@@ -191,5 +191,36 @@ class CustomHookEngineTest {
         val rule = HookRule(name = "Inherited", owner = Target::class.java.name, method = "  inherited  ")
         val loader = requireNotNull(Target::class.java.classLoader)
         assertEquals(1, RuleSearch.exactMethods(rule, loader).size)
+    }
+
+    @Test fun constructorNumericConditionAndInstanceFields() {
+        class Widget(val label: String) {
+            var count: Int = 1
+            var ratio: Double = 0.0
+            fun score(): Double = ratio
+        }
+        val loader = requireNotNull(Widget::class.java.classLoader)
+        val ctorRule = HookRule(name = "Ctor", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{\"0\":\"patched\"}")
+        val ctors = RuleSearch.exactExecutables(ctorRule, loader)
+        assertEquals(1, ctors.size)
+        assertEquals(listOf(0 to "patched"), engine.prepare(ctorRule, ctors.single()).replacements)
+
+        val score = Widget::class.java.getDeclaredMethod("score")
+        assertEquals(2.5, engine.prepare(HookRule(action = Action.DOUBLE, value = "2.5"), score).constant)
+
+        val conditional = HookRule(name = "Cond", action = Action.DOUBLE, value = "9.0",
+            condition = "{\"index\":0,\"equals\":3}")
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        val plan = engine.prepare(conditional.copy(action = Action.TEXT, value = "x"), pair)
+        assertTrue(plan.conditionMatches(listOf(3, "a")))
+        assertFalse(plan.conditionMatches(listOf(4, "a")))
+
+        val fields = engine.resolveFields(score, "count=42\nratio=1.5")
+        assertEquals(listOf(42, 1.5), fields.map { it.second })
+        assertEquals(null, HookRule(name = "x", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{}").problem())
+        assertTrue(HookRule(name = "x", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.SKIP).problem() != null)
     }
 }

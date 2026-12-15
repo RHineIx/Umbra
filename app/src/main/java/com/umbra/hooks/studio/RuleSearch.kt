@@ -4,6 +4,8 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.query.matchers.ParameterMatcher
 import org.luckypray.dexkit.query.matchers.ParametersMatcher
+import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -46,6 +48,13 @@ internal class CompiledRule(private val rule: HookRule) {
     fun matches(method: Method): Boolean = !method.isBridge && !method.isSynthetic &&
         matches(method.modifiers, method.returnType.name, method.parameterTypes.map { it.name })
 
+    fun matches(executable: Executable): Boolean = when (executable) {
+        is Method -> matches(executable)
+        is Constructor<*> -> !executable.isSynthetic &&
+            matches(executable.modifiers, "void", executable.parameterTypes.map { it.name })
+        else -> false
+    }
+
     fun matches(method: MethodData): Boolean =
         matches(method.modifiers, typeName(method.returnTypeName), method.paramTypeNames.map(::typeName))
 
@@ -71,12 +80,15 @@ internal object RuleSearch {
 
     fun find(dex: DexKitBridge, rule: HookRule, step: Lookup): List<MethodData> {
         val raw = when (step) {
-            Lookup.EXACT -> dex.findMethod { matcher { declaredClass(typeName(rule.owner)); name(rule.method.trim()) } }
+            Lookup.EXACT -> dex.findMethod { matcher {
+                declaredClass(typeName(rule.owner))
+                name(if (rule.targetKind == TargetKind.CONSTRUCTOR) "<init>" else rule.method.trim())
+            } }
             Lookup.TEXT -> dex.findMethod { matcher { usingStrings(rule.needle) } }
             Lookup.CLASS_FIRST -> dex.findMethod { matcher { declaredClass(typeName(rule.owner)); usingStrings(rule.needle) } }
             Lookup.SIGNATURE -> dex.findMethod {
                 matcher {
-                    returnType(typeName(rule.returnType))
+                    returnType(if (rule.targetKind == TargetKind.CONSTRUCTOR) "void" else typeName(rule.returnType))
                     val types = rule.parameters.lines().map(String::trim).filter(String::isNotEmpty)
                     if ("*" in types) {
                         params(ParametersMatcher().apply {
@@ -97,7 +109,10 @@ internal object RuleSearch {
         if (raw.size > 8192) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
         val compiled = CompiledRule(rule)
         val filtered = raw.asSequence()
-            .filter { it.isMethod && compiled.matches(it) && compiled.opcodeMatches(it) }
+            .filter {
+                (if (rule.targetKind == TargetKind.CONSTRUCTOR) it.isConstructor else it.isMethod) &&
+                    compiled.matches(it) && compiled.opcodeMatches(it)
+            }
             .distinctBy { it.descriptor }.sortedBy { it.descriptor }.take(513).toList()
         if (filtered.size > 512) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
         return filtered.take(129)
@@ -132,10 +147,30 @@ internal object RuleSearch {
             }
             owner = owner.superclass
         }
-        return found.sortedBy(::descriptor)
+        return found.sortedBy { descriptor(it) }
     }
 
+    /** Exact constructors by reflection (constructors are never inherited). */
+    fun exactConstructors(rule: HookRule, loader: ClassLoader): List<Constructor<*>> {
+        val compiled = CompiledRule(rule)
+        val owner = Class.forName(typeName(rule.owner), false, loader)
+        return owner.declaredConstructors
+            .filter { !it.isSynthetic && compiled.matches(it) }
+            .sortedBy { descriptor(it as Executable) }
+    }
+
+    fun exactExecutables(rule: HookRule, loader: ClassLoader): List<Executable> =
+        if (rule.targetKind == TargetKind.CONSTRUCTOR) exactConstructors(rule, loader)
+        else exactMethods(rule, loader)
+
     /** JVM descriptor, in the same shape DexKit reports for a method. */
+    fun descriptor(executable: Executable): String = when (executable) {
+        is Method -> descriptor(executable)
+        is Constructor<*> -> "L${executable.declaringClass.name.replace('.', '/')};-><init>" +
+            executable.parameterTypes.joinToString("", "(", ")") { typeDescriptor(it) } + "V"
+        else -> executable.toString()
+    }
+
     fun descriptor(method: Method): String =
         "L${method.declaringClass.name.replace('.', '/')};->${method.name}" +
             method.parameterTypes.joinToString("", "(", ")") { typeDescriptor(it) } +

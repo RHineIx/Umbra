@@ -30,6 +30,8 @@ import dalvik.system.PathClassLoader
 internal data class CatalogEntry(val name: String, val version: String, val packages: List<String>, val url: String)
 internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
     val matches: List<String>, val selected: List<String>)
+internal data class BrowseEntry(val owner: String, val name: String, val descriptor: String,
+    val constructor: Boolean)
 internal data class Catalog(val url: String, val name: String, val entries: List<CatalogEntry>, val document: JSONObject) {
     companion object {
         fun read(url: String, document: JSONObject): Catalog {
@@ -86,12 +88,27 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         private set
     var message by mutableStateOf<String?>(null)
     var draft by mutableStateOf<HookConfig?>(null)
+        set(value) {
+            field = value
+            // Persist the unsaved draft so process death does not lose
+            // editing work. Stored raw: intermediate states may be invalid.
+            val prefs = getApplication<Application>()
+                .getSharedPreferences("umbra_studio_draft", android.content.Context.MODE_PRIVATE)
+            if (value == null) prefs.edit().remove("draft").apply()
+            else prefs.edit().putString("draft", JSONObject()
+                .put("id", value.id).put("name", value.name).put("packages", value.packages)
+                .put("selected", value.selected).put("mainProcessOnly", value.mainProcessOnly)
+                .put("rules", JSONArray().also { a -> value.rules.forEach { a.put(it.json()) } })
+                .toString()).apply()
+        }
     var original by mutableStateOf<HookConfig?>(null)
     var rule by mutableStateOf<HookRule?>(null)
     var ruleIndex = -1
     var packages by mutableStateOf(emptyList<Pair<String, String>>())
         private set
     var testReport by mutableStateOf<RuleTestReport?>(null)
+        private set
+    var browseResults by mutableStateOf<List<BrowseEntry>?>(null)
         private set
 
     private var framework: XposedService? = null
@@ -185,7 +202,26 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         persist(configs, catalogs, null)
     }
 
-    init { load() }
+    init {
+        // Restore an unsaved draft from before process death, if any.
+        runCatching {
+            val text = app.getSharedPreferences("umbra_studio_draft", android.content.Context.MODE_PRIVATE)
+                .getString("draft", null)
+            if (text != null) {
+                val j = JSONObject(text)
+                val rules = j.getJSONArray("rules")
+                draft = HookConfig(
+                    id = j.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                    name = j.optString("name"), packages = j.optString("packages"),
+                    rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) },
+                    selected = j.optBoolean("selected", false),
+                    mainProcessOnly = j.optBoolean("mainProcessOnly", false),
+                )
+                original = draft
+            }
+        }
+        load()
+    }
 
     private fun work(quiet: Boolean = false, block: suspend () -> Unit) {
         // Never swallow a user action silently: they must know it did not
@@ -283,6 +319,15 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun save(activate: Boolean) {
         val item = draft ?: return
         item.problem()?.let { message = it; return }
+        val duplicate = configs.any { other ->
+            other.id != item.id && other.name.equals(item.name, true) &&
+                other.targets() == item.targets() &&
+                other.rules.map { it.json().toString() } == item.rules.map { it.json().toString() }
+        }
+        if (duplicate) {
+            message = "An identical configuration already exists in the library."
+            return
+        }
         work {
             require(item.json().toString(2).toByteArray().size <= documentLimit) { "Configuration is too large to export." }
             if (activate) approve(item.targets(), item.id)
@@ -358,6 +403,72 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissTest() { testReport = null }
+    fun dismissBrowse() { browseResults = null }
+
+    /** Whole-library backup document (configs + catalogs). */
+    fun backupJson(): String = JSONObject()
+        .put("format", "umbra.library").put("schemaVersion", 1)
+        .put("configs", JSONArray().also { array ->
+            configs.forEach { array.put(it.json().put("id", it.id).put("selected", it.selected)) }
+        })
+        .put("sources", JSONArray().also { array ->
+            catalogs.forEach { array.put(JSONObject().put("url", it.url).put("document", it.document)) }
+        }).toString(2)
+
+    fun restoreBackup(uri: Uri) = work {
+        val (items, sources) = withContext(Dispatchers.IO) {
+            val text = getApplication<Application>().contentResolver.openInputStream(uri)
+                ?.use { it.readDocument(8 * 1024 * 1024) }
+            val root = JSONObject(requireNotNull(text) { "File could not be opened." })
+            require(root.optString("format") == "umbra.library" && root.optInt("schemaVersion") == 1) {
+                "Choose an Umbra library backup."
+            }
+            val configArray = root.optJSONArray("configs") ?: JSONArray()
+            val sourceArray = root.optJSONArray("sources") ?: JSONArray()
+            val seen = HashSet<String>()
+            val items = (0 until configArray.length()).map {
+                val j = configArray.getJSONObject(it)
+                val parsed = HookConfig.parse(j)
+                    .copy(id = j.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                        selected = j.optBoolean("selected", false))
+                if (seen.add(parsed.id)) parsed
+                else parsed.copy(id = java.util.UUID.randomUUID().toString())
+            }
+            val sources = (0 until sourceArray.length()).map {
+                val j = sourceArray.getJSONObject(it)
+                Catalog.read(j.getString("url"), j.getJSONObject("document"))
+            }
+            items to sources
+        }
+        persist(items, sources, RuntimeSnapshot.encode(items))
+        framework?.let { flush(it) }
+        message = "Library restored: ${items.size} configurations."
+    }
+
+    /** Search the target APK for methods/constructors by name or class text. */
+    fun browse(packageName: String, query: String) = work {
+        require(query.isNotBlank()) { "Enter a search text." }
+        browseResults = withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val info = app.packageManager.getPackageInfo(packageName, 0)
+            val targetApp = requireNotNull(info.applicationInfo) { "Target APK is unavailable." }
+            val paths = listOf(targetApp.sourceDir) + targetApp.splitSourceDirs.orEmpty()
+            val loader = PathClassLoader(paths.joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(loader, true).use { dex ->
+                val byName = dex.findMethod { matcher {
+                    name(query, org.luckypray.dexkit.query.enums.StringMatchType.Contains)
+                } }
+                val byClass = dex.findMethod { matcher {
+                    declaredClass(query, org.luckypray.dexkit.query.enums.StringMatchType.Contains)
+                } }
+                (byName + byClass).distinctBy { it.descriptor }
+                    .sortedBy { it.descriptor }.take(200).map { data ->
+                        BrowseEntry(data.className, data.methodName, data.descriptor, data.isConstructor)
+                    }
+            }
+        }
+    }
 
     fun testRule(packageName: String, candidate: HookRule) = work {
         candidate.problem()?.let { throw IllegalArgumentException(it) }
@@ -371,7 +482,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             val steps = mutableListOf<String>()
             val matches = mutableListOf<String>()
             var selected = emptyList<String>()
-            var selectedMethods = emptyList<java.lang.reflect.Method>()
+            var selectedMethods = emptyList<java.lang.reflect.Executable>()
             // DexKit is only opened when a step actually needs it; a pure
             // exact preview is reflection-only, like the runtime.
             var dex: DexKitBridge? = null
@@ -381,16 +492,21 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                         // The preview must resolve exactly like the runtime:
                         // an exact rule without opcodes also sees inherited
                         // methods, which a declared-class DexKit search misses.
-                        val methods = if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
-                            RuleSearch.exactMethods(candidate, loader)
-                        } else {
-                            if (dex == null) {
-                                System.loadLibrary("dexkit")
-                                dex = DexKitBridge.create(loader, true)
+                        val methods: List<java.lang.reflect.Executable> =
+                            if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
+                                RuleSearch.exactExecutables(candidate, loader)
+                            } else {
+                                if (dex == null) {
+                                    System.loadLibrary("dexkit")
+                                    dex = DexKitBridge.create(loader, true)
+                                }
+                                RuleSearch.find(dex, candidate, step).mapNotNull { data ->
+                                    runCatching<java.lang.reflect.Executable> {
+                                        if (data.isConstructor) data.getConstructorInstance(loader)
+                                        else data.getMethodInstance(loader)
+                                    }.getOrNull()
+                                }
                             }
-                            RuleSearch.find(dex, candidate, step)
-                                .mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
-                        }
                         val picked = RuleSearch.select(candidate, methods)
                         steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
                         matches += methods.map { "${step.name}: ${RuleSearch.descriptor(it)}" }

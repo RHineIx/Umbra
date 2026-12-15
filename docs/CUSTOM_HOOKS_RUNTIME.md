@@ -85,3 +85,17 @@ built-in hooks, custom hooks and the Play hook in `onHotReloaded` against
 the live Application instead of waiting for `Application.attach`, which
 already fired. Values a target read and cached during its own startup
 (for example Gboard flag decisions) can still require a target restart.
+
+## Constructors, conditions, trace and new actions (3.12.0)
+
+Rules may target constructors (`targetKind: CONSTRUCTOR`) with field and
+argument actions only; a constructor is never skipped or replaced. New
+return actions cover float, double, byte, short and char (including boxed
+types). FIELDS assignments accept any JSON scalar and apply to static or
+instance fields. An optional `condition` (`{"index":0,"equals":value}`)
+runs the action only when that argument matches; otherwise the original
+call proceeds untouched. `trace: true` logs every hit with argument
+summaries for discovery. Rules can be disabled individually (`enabled`),
+and a configuration can restrict itself to the target's main process
+(`mainProcessOnly`). All new fields are optional in schema v1, so older
+configurations keep working unchanged.

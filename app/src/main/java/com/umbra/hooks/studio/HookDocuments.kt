@@ -15,8 +15,14 @@ internal enum class Selection(val label: String) {
 
 internal enum class Action(val label: String) {
     SKIP("Skip void method"), NULL("Return null"), TRUE("Return true"), FALSE("Return false"),
-    INT("Return integer"), LONG("Return long"), TEXT("Return text"), FIELDS("Set static flags"), ARGUMENTS("Change arguments"),
+    INT("Return integer"), LONG("Return long"), FLOAT("Return float"), DOUBLE("Return double"),
+    BYTE("Return byte"), SHORT("Return short"), CHAR("Return char"),
+    TEXT("Return text"), FIELDS("Set fields"), ARGUMENTS("Change arguments"),
     BEFORE("Before · change arguments"), AFTER("After · replace result")
+}
+
+internal enum class TargetKind(val label: String) {
+    METHOD("Method"), CONSTRUCTOR("Constructor")
 }
 
 private fun isIdentifier(name: String): Boolean {
@@ -44,6 +50,11 @@ internal data class HookRule(
     val value: String = "",
     val count: String = "",
     val opcodes: String = "",
+    val enabled: Boolean = true,
+    val targetKind: TargetKind = TargetKind.METHOD,
+    /** Optional JSON {"index":0,"equals":value}; action runs only on match. */
+    val condition: String = "",
+    val trace: Boolean = false,
 ) {
     fun problem(): String? {
         val normalizedClass = owner.trim().removePrefix("L").takeIf { owner.trim().endsWith(';') }
@@ -54,18 +65,37 @@ internal data class HookRule(
             val n = parameters.lineSequence().count(String::isNotBlank)
             if (consecutive && n > count.toInt() || !consecutive && n != count.toInt()) return "Parameter count conflicts with the signature."
         }
-        if (action == Action.FIELDS && (value.isBlank() || value.lines().any { !Regex("""[A-Za-z_$][\w$]*=(true|false)""").matches(it.trim()) }))
-            return "Enter one field=true or field=false assignment per line."
+        if (targetKind == TargetKind.CONSTRUCTOR &&
+            action !in setOf(Action.FIELDS, Action.ARGUMENTS, Action.BEFORE))
+            return "Constructor rules support field and argument actions only; a constructor cannot be skipped or replaced."
+        if (condition.isNotBlank()) {
+            val parsed = runCatching { JSONObject(condition) }.getOrNull()
+                ?: return "Enter the condition as a JSON object."
+            val index = parsed.optInt("index", -1)
+            if (!parsed.has("equals") || index < 0 ||
+                parsed.keys().asSequence().any { it != "index" && it != "equals" } ||
+                parsed.get("equals") is JSONObject || parsed.get("equals") is JSONArray)
+                return "Condition needs a zero-based index and a simple equals value."
+        }
+        if (action == Action.FIELDS && (value.isBlank() || value.lines().filter(String::isNotBlank).any { line ->
+                val trimmed = line.trim()
+                val name = trimmed.substringBefore('=', "")
+                val assigned = trimmed.substringAfter('=', "")
+                !isIdentifier(name) || assigned.isEmpty() ||
+                    runCatching { JSONObject("{\"v\":$assigned}").get("v") }
+                        .map { it is JSONObject || it is JSONArray }.getOrDefault(true)
+            }))
+            return "Enter one field=value assignment per line (true, false, number, \"text\" or null)."
         if (action == Action.ARGUMENTS || action == Action.BEFORE) {
             val args = runCatching { JSONObject(value) }.getOrNull() ?: return "Enter a JSON object of argument values."
-            if (args.length() == 0 || args.keys().asSequence().any { key ->
+            if (args.keys().asSequence().any { key ->
                 (key.toIntOrNull() ?: -1) < 0 || (count.isNotEmpty() && key.toInt() >= count.toInt()) ||
                     args.get(key) is JSONObject || args.get(key) is JSONArray
             }) return "Use zero-based argument indexes and simple JSON values."
         }
         if (lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO) && !isClassName(normalizedClass))
             return "Enter a valid class name or descriptor."
-        if (lookup in setOf(Lookup.EXACT, Lookup.AUTO) && !isIdentifier(method.trim())) return "Enter a method name."
+        if (targetKind == TargetKind.METHOD && lookup in setOf(Lookup.EXACT, Lookup.AUTO) && !isIdentifier(method.trim())) return "Enter a method name."
         if (lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO) && needle.isBlank()) return "Enter the text to match."
         if (lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO) && (!matchParameters || consecutive ||
                 (parameters.isBlank() && count != "0") || returnType.isBlank()))
@@ -85,6 +115,11 @@ internal data class HookRule(
         if (!allows(action)) return "The selected action is incompatible with the return type."
         if (action == Action.INT && value.toIntOrNull() == null) return "Enter a 32-bit integer."
         if (action == Action.LONG && value.toLongOrNull() == null) return "Enter a 64-bit integer."
+        if (action == Action.FLOAT && value.toFloatOrNull() == null) return "Enter a float value."
+        if (action == Action.DOUBLE && value.toDoubleOrNull() == null) return "Enter a double value."
+        if (action == Action.BYTE && value.toByteOrNull() == null) return "Enter a byte value (-128..127)."
+        if (action == Action.SHORT && value.toShortOrNull() == null) return "Enter a short value."
+        if (action == Action.CHAR && value.length != 1) return "Enter a single character."
         if (action == Action.AFTER && !validAfterValue(value)) return "Enter a JSON result value or a constructor object with class and args."
         return null
     }
@@ -100,6 +135,11 @@ internal data class HookRule(
             Action.TRUE, Action.FALSE -> type in setOf("boolean", "Z", "java.lang.Boolean", "Ljava/lang/Boolean;")
             Action.INT -> type in setOf("int", "I", "java.lang.Integer", "Ljava/lang/Integer;")
             Action.LONG -> type in setOf("long", "J", "java.lang.Long", "Ljava/lang/Long;")
+            Action.FLOAT -> type in setOf("float", "F", "java.lang.Float", "Ljava/lang/Float;")
+            Action.DOUBLE -> type in setOf("double", "D", "java.lang.Double", "Ljava/lang/Double;")
+            Action.BYTE -> type in setOf("byte", "B", "java.lang.Byte", "Ljava/lang/Byte;")
+            Action.SHORT -> type in setOf("short", "S", "java.lang.Short", "Ljava/lang/Short;")
+            Action.CHAR -> type in setOf("char", "C", "java.lang.Character", "Ljava/lang/Character;")
             Action.TEXT -> type in setOf("java.lang.String", "Ljava/lang/String;",
                 "java.lang.CharSequence", "Ljava/lang/CharSequence;", "java.lang.Object", "Ljava/lang/Object;")
         }
@@ -110,6 +150,7 @@ internal data class HookRule(
         .put("parameters", parameters).put("matchParameters", matchParameters).put("consecutive", consecutive)
         .put("returnType", returnType).put("flags", JSONArray(flags.sorted()))
         .put("selection", selection.name).put("index", index).put("action", action.name).put("value", value).put("count", count).put("opcodes", opcodes)
+        .put("enabled", enabled).put("targetKind", targetKind.name).put("condition", condition).put("trace", trace)
 
     companion object {
         val allowedFlags = listOf("public", "protected", "private", "static", "final")
@@ -137,7 +178,10 @@ internal data class HookRule(
                 j.getString("owner"), j.getString("method"), j.getString("needle"),
                 j.getString("parameters"), j.getBoolean("matchParameters"), j.getBoolean("consecutive"),
                 j.getString("returnType"), flags, Selection.valueOf(j.getString("selection")),
-                j.getString("index"), Action.valueOf(j.getString("action")), j.getString("value"), j.optString("count"), j.optString("opcodes"))
+                j.getString("index"), Action.valueOf(j.getString("action")), j.getString("value"), j.optString("count"), j.optString("opcodes"),
+                j.optBoolean("enabled", true),
+                runCatching { TargetKind.valueOf(j.optString("targetKind", "METHOD")) }.getOrDefault(TargetKind.METHOD),
+                j.optString("condition"), j.optBoolean("trace", false))
         }
     }
 }
@@ -150,6 +194,7 @@ internal data class HookConfig(
     val packages: String = "",
     val rules: List<HookRule> = emptyList(),
     val selected: Boolean = false,
+    val mainProcessOnly: Boolean = false,
 ) {
     fun targets() = packages.lines().map(String::trim).filter(String::isNotEmpty).distinct()
     fun problem(): String? {
@@ -162,6 +207,7 @@ internal data class HookConfig(
 
     fun json() = JSONObject().put("format", "umbra.hooks").put("schemaVersion", 1)
         .put("name", name.trim()).put("packages", JSONArray(targets()))
+        .put("mainProcessOnly", mainProcessOnly)
         .put("rules", JSONArray().also { a -> rules.forEach { a.put(it.json()) } })
 
     companion object {
@@ -207,7 +253,8 @@ internal data class HookConfig(
             val rules = j.getJSONArray("rules")
             require(rules.length() in 1..256) { "A configuration supports up to 256 rules." }
             val config = HookConfig(name = j.getString("name"), packages = strings(j.getJSONArray("packages")).joinToString("\n"),
-                rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) })
+                rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) },
+                mainProcessOnly = j.optBoolean("mainProcessOnly", false))
             config.problem()?.let { throw IllegalArgumentException(it) }
             return config
         }

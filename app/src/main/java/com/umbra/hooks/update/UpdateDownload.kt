@@ -25,9 +25,16 @@ internal object UpdateDownload {
                     else null
                 }
                 if (existing == DownloadManager.STATUS_PENDING || existing == DownloadManager.STATUS_RUNNING ||
-                    existing == DownloadManager.STATUS_PAUSED ||
-                    (existing == DownloadManager.STATUS_SUCCESSFUL && manager.getUriForDownloadedFile(id) != null)) {
+                    existing == DownloadManager.STATUS_PAUSED) {
                     return "download_exists"
+                }
+                if (existing == DownloadManager.STATUS_SUCCESSFUL &&
+                    manager.getUriForDownloadedFile(id) != null) {
+                    // Verify the finished file against the release digest
+                    // before telling the user it is ready to install.
+                    val expected = update.sha256 ?: prefs.getString(update.tag + "_sha256", null)
+                    if (expected == null || sha256(manager, id) == expected) return "download_exists"
+                    manager.remove(id)
                 }
             }
             val request = DownloadManager.Request(Uri.parse(url))
@@ -37,8 +44,24 @@ internal object UpdateDownload {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             val downloadId = manager.enqueue(request)
-            prefs.edit().clear().putLong(update.tag, downloadId).apply()
+            prefs.edit().clear().putLong(update.tag, downloadId)
+                .putString(update.tag + "_sha256", update.sha256).apply()
             "download_started"
         }.getOrDefault("download_failed")
     }
+
+    private fun sha256(manager: DownloadManager, id: Long): String? = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        manager.openDownloadedFile(id).use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 }

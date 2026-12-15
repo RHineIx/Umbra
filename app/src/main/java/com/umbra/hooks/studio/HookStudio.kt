@@ -33,6 +33,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.asImageBitmap
 
 @Composable
 internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
@@ -176,12 +177,24 @@ private fun LibraryPage(model: StudioLibrary) {
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortByName by rememberSaveable { mutableStateOf(false) }
+    var templates by rememberSaveable { mutableStateOf(false) }
+    var qrId by rememberSaveable { mutableStateOf<String?>(null) }
+    var backingUp by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.importFile(uri) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val item = model.configs.find { it.id == exporting }
-        if (uri != null && item != null) model.export(uri, item.json().toString(2))
-        exporting = null
+        if (backingUp) {
+            if (uri != null) model.export(uri, model.backupJson())
+            backingUp = false
+        } else {
+            val item = model.configs.find { it.id == exporting }
+            if (uri != null && item != null) model.export(uri, item.json().toString(2))
+            exporting = null
+        }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.restoreBackup(uri)
     }
     Column(Modifier.fillMaxSize()) {
         val tabs = listOf("Library", "Sources")
@@ -193,12 +206,23 @@ private fun LibraryPage(model: StudioLibrary) {
         Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
-            val items = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
+            val filtered = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
+            val items = if (sortByName) filtered.sortedBy { it.name.lowercase() } else filtered
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !model.busy, onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, "Create config") }
                         OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
+                        OutlinedButton(enabled = !model.busy, onClick = { templates = true }) { Text("Templates") }
+                        TextButton(enabled = !model.busy, onClick = { sortByName = !sortByName }) {
+                            Text(if (sortByName) "Sort: name" else "Sort: library order")
+                        }
+                        TextButton(enabled = !model.busy && model.configs.isNotEmpty(), onClick = {
+                            backingUp = true; save.launch("umbra-library-backup.json")
+                        }) { Text("Backup library") }
+                        TextButton(enabled = !model.busy, onClick = {
+                            restore.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                        }) { Text("Restore backup") }
                     }
                 }
                 if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
@@ -221,6 +245,7 @@ private fun LibraryPage(model: StudioLibrary) {
                                     DropdownMenuItem(text = { Text("Export JSON") }, onClick = {
                                         menu = null; exporting = item.id; save.launch(item.name.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(64) + ".json")
                                     })
+                                    DropdownMenuItem(text = { Text("Share as QR") }, onClick = { menu = null; qrId = item.id })
                                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = null; deleting = item.id })
                                 }
                             }
@@ -245,6 +270,53 @@ private fun LibraryPage(model: StudioLibrary) {
             }
         }
         }
+    }
+    if (templates) {
+        AlertDialog(onDismissRequest = { templates = false }, title = { Text("Rule templates") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Caption("Starts a draft with a preset rule. Fill the package, class and method, then Try rule.")
+                    listOf(
+                        "Skip ad / interstitial (void)" to HookRule(name = "Skip ad", action = Action.SKIP),
+                        "Force premium (return true)" to HookRule(name = "Premium", action = Action.TRUE, returnType = "boolean"),
+                        "Block forced update (void)" to HookRule(name = "Block update", action = Action.SKIP),
+                        "Trace constructor calls" to HookRule(name = "Trace constructor",
+                            targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{}", trace = true),
+                    ).forEach { (label, rule) ->
+                        TextButton(onClick = {
+                            templates = false
+                            model.edit(HookConfig(name = label.substringBefore(" ("), rules = listOf(rule)))
+                        }) { Text(label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { templates = false }) { Text("Close") } })
+    }
+    model.configs.find { it.id == qrId }?.let { item ->
+        val payload = remember(item.id) { item.json().toString() }
+        val bitmap = remember(item.id) {
+            if (payload.length > 2000) null else runCatching {
+                val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(payload, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+                android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.RGB_565).also { bmp ->
+                    for (x in 0 until 512) for (y in 0 until 512) {
+                        bmp.setPixel(x, y, if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+                    }
+                }
+            }.getOrNull()
+        }
+        AlertDialog(onDismissRequest = { qrId = null }, title = { Text("Share ${item.name}") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (bitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = bitmap.asImageBitmap(), contentDescription = "Configuration QR code",
+                            modifier = Modifier.size(260.dp))
+                        Caption("Scan with any QR reader; the payload is the configuration JSON.")
+                    } else Caption("This configuration is too large for a QR code. Export the JSON file instead.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { qrId = null }) { Text("Done") } })
     }
     model.configs.find { it.id == deleting }?.let { item ->
         Confirm("Delete configuration?", item.name, "Delete", { deleting = null }) { deleting = null; model.remove(item) }

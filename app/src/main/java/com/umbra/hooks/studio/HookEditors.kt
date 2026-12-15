@@ -35,6 +35,13 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
                 StudioTitle("Configuration")
                 Field("Name", config.name, { model.draft = config.copy(name = it) })
                 Field("App packages · one per line", config.packages, { model.draft = config.copy(packages = it) }, true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Main process only")
+                        Caption("Skip secondary processes of the target app.")
+                    }
+                    Switch(config.mainProcessOnly, { model.draft = config.copy(mainProcessOnly = it) })
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(enabled = !model.busy, onClick = { picker = true; model.readPackages() }) { Text("Choose installed app") }
                     TextButton(enabled = config.targets().isNotEmpty(), onClick = { reviewing = true }) { Text("Review configuration") }
@@ -55,9 +62,16 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
                     StudioTitle(rule.name)
                     Caption("${rule.lookup.label} · ${rule.action.label}")
                     Caption(ruleStatus(config, rule))
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { model.ruleIndex = i; model.rule = rule }) { Text("Edit") }
                         TextButton(onClick = { removing = i }) { Text("Remove") }
+                        Spacer(Modifier.weight(1f))
+                        Text(if (rule.enabled) "On" else "Off")
+                        Switch(rule.enabled, { enabled ->
+                            model.draft = config.copy(rules = config.rules.mapIndexed { index, item ->
+                                if (index == i) item.copy(enabled = enabled) else item
+                            })
+                        })
                     }
                 }
             }
@@ -99,9 +113,11 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
     }
 }
 
-private fun ruleStatus(config: HookConfig, rule: HookRule): String =
-    if (config.selected) "Enabled in library · scope and sync state are shown on the configuration card"
-    else "Saved in library · enable to install"
+private fun ruleStatus(config: HookConfig, rule: HookRule): String = when {
+    !rule.enabled -> "Rule disabled · not installed"
+    config.selected -> "Enabled in library · scope and sync state are shown on the configuration card"
+    else -> "Saved in library · enable to install"
+}
 
 @Composable
 private fun ConfigReview(config: HookConfig, close: () -> Unit) {
@@ -152,7 +168,15 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
     var targetMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StudioCard { Field("Rule name", rule.name, { change(rule.copy(name = it)) }) }
+            StudioCard {
+                Field("Rule name", rule.name, { change(rule.copy(name = it)) })
+                Choices(TargetKind.entries, rule.targetKind, { it.label }) {
+                    change(rule.copy(targetKind = it,
+                        action = if (it == TargetKind.CONSTRUCTOR &&
+                            rule.action !in setOf(Action.FIELDS, Action.ARGUMENTS, Action.BEFORE))
+                            Action.BEFORE else rule.action))
+                }
+            }
             StudioCard {
                 StudioTitle("Find method")
                 Choices(Lookup.entries, rule.lookup, { it.label }) {
@@ -162,7 +186,8 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                 }
                 if (rule.lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO))
                     Field("Class name or descriptor", rule.owner, { change(rule.copy(owner = it)) })
-                if (rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO)) Field("Method name", rule.method, { change(rule.copy(method = it)) })
+                if (rule.targetKind == TargetKind.METHOD && rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO))
+                    Field("Method name", rule.method, { change(rule.copy(method = it)) })
                 if (rule.lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO))
                     Field("Text in method", rule.needle, { change(rule.copy(needle = it)) })
                 if (rule.lookup == Lookup.AUTO) Caption("Tries exact first (including inherited methods), then the text inside that class, then the text anywhere, then the full signature. The first step with a selected match wins.")
@@ -219,8 +244,18 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                     }
                 }
                 if (!rule.allows(rule.action)) Caption("Select an action compatible with the return type.")
-                if (rule.action in setOf(Action.INT, Action.LONG, Action.TEXT)) Field("Value", rule.value, { change(rule.copy(value = it)) })
-                if (rule.action == Action.FIELDS) Field("Static fields · name=true or name=false per line", rule.value, { change(rule.copy(value = it)) }, true)
+                if (rule.action in setOf(Action.INT, Action.LONG, Action.FLOAT, Action.DOUBLE,
+                        Action.BYTE, Action.SHORT, Action.CHAR, Action.TEXT))
+                    Field("Value", rule.value, { change(rule.copy(value = it)) })
+                if (rule.action == Action.FIELDS) Field("Fields · name=value per line (static or instance)", rule.value, { change(rule.copy(value = it)) }, true)
+                Field("Condition (optional) · {\"index\":0,\"equals\":true}", rule.condition, { change(rule.copy(condition = it)) })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Trace calls")
+                        Caption("Log every hit with argument summaries. For discovery; turn off afterwards.")
+                    }
+                    Switch(rule.trace, { change(rule.copy(trace = it)) })
+                }
                 if (rule.action == Action.ARGUMENTS) Field("Arguments · JSON object keyed by index", rule.value, { change(rule.copy(value = it)) }, true)
                 if (rule.action == Action.BEFORE) Field("Arguments before original call · JSON object keyed by index", rule.value, { change(rule.copy(value = it)) }, true)
                 if (rule.action == Action.AFTER) {
@@ -239,10 +274,50 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                             config.targets().forEach { pkg -> DropdownMenuItem(text = { Text(pkg) }, onClick = { testTarget = pkg; targetMenu = false }) }
                         }
                     }
+                    var browsing by rememberSaveable(editorKey) { mutableStateOf(false) }
+                    var browseQuery by rememberSaveable(editorKey) { mutableStateOf("") }
+                    TextButton(enabled = !model.busy && effectiveTestTarget.isNotBlank(),
+                        onClick = { browsing = true }) { Text("Browse") }
                     OutlinedButton(enabled = !model.busy && effectiveTestTarget.isNotBlank(), onClick = {
                         validate = true
                         if (rule.problem() == null) model.testRule(effectiveTestTarget, rule)
                     }) { Text("Try rule") }
+                    if (browsing) {
+                        AlertDialog(onDismissRequest = { browsing = false; model.dismissBrowse() },
+                            title = { Text("Browse $effectiveTestTarget") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Field("Method or class text", browseQuery, { browseQuery = it })
+                                    Button(enabled = !model.busy && browseQuery.isNotBlank(),
+                                        onClick = { model.browse(effectiveTestTarget, browseQuery.trim()) }) {
+                                        Text(if (model.busy) "Searching…" else "Search APK")
+                                    }
+                                    val results = model.browseResults
+                                    if (results != null && results.isEmpty()) Caption("No matches.")
+                                    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                                        items(results.orEmpty(), key = { it.descriptor }) { entry ->
+                                            Column(Modifier.fillMaxWidth().clickable {
+                                                change(rule.copy(
+                                                    owner = entry.owner,
+                                                    method = if (entry.constructor) rule.method else entry.name,
+                                                    targetKind = if (entry.constructor)
+                                                        TargetKind.CONSTRUCTOR else TargetKind.METHOD,
+                                                    lookup = Lookup.EXACT,
+                                                ))
+                                                browsing = false
+                                                model.dismissBrowse()
+                                            }.padding(vertical = 8.dp)) {
+                                                Text(entry.descriptor, style = MaterialTheme.typography.bodySmall)
+                                                Caption(if (entry.constructor) "Constructor" else "Method")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { browsing = false; model.dismissBrowse() }) { Text("Close") }
+                            })
+                    }
                 }
             }
             Button(modifier = Modifier.fillMaxWidth(), onClick = { validate = true; if (rule.problem() == null) save() }) { IconLabel(R.drawable.tb_device_floppy, "Save rule") }

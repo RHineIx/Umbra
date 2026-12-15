@@ -20,10 +20,10 @@ android {
         targetSdk = 37
         versionCode = project.findProperty("APP_VERSION_CODE")?.toString()?.toInt()
             ?: System.getenv("APP_VERSION_CODE")?.toInt()
-            ?: 34105
+            ?: 34200
         versionName = project.findProperty("APP_VERSION_NAME")?.toString()
             ?: System.getenv("APP_VERSION_NAME")
-            ?: "3.11.5"
+            ?: "3.12.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -97,6 +97,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidsvg)
+    implementation(libs.zxing.core)
 
     // Lifecycle, ViewModel, and Activity KTX for Clean Architecture
     implementation(libs.androidx.lifecycle.viewmodel.ktx)

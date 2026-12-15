@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.luckypray.dexkit.DexKitBridge
 import java.io.File
 import java.lang.reflect.Constructor
+import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -30,7 +31,12 @@ internal class CustomHookEngine {
             module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Cannot read runtime configuration: ${error.javaClass.simpleName}")
             return false
         }
-        val configs = try { RuntimeSnapshot.decode(document).filter { target.packageName in it.targets() } }
+        val configs = try {
+            RuntimeSnapshot.decode(document).filter {
+                target.packageName in it.targets() &&
+                    (!it.mainProcessOnly || isMainProcess(target.packageName))
+            }
+        }
         catch (error: Exception) {
             module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Invalid runtime configuration: ${error.javaClass.simpleName}")
             return false
@@ -40,19 +46,36 @@ internal class CustomHookEngine {
             module.log(level, StudioDiagnostics.TAG, "[${target.packageName}] $message")
         }
         val loader = target.classLoader
-        val occupied = HashSet<Method>()
+        // Orphan slot cleanup, main process only to avoid cross-process
+        // races: slots for deleted/reordered configurations are removed.
+        if (isMainProcess(target.packageName)) {
+            runCatching {
+                val expected = configs.flatMap { config ->
+                    config.rules.indices.map { cacheFile(target, config, it).baseFile.name }
+                }.toSet()
+                File(target.applicationInfo.dataDir, "files/umbra-hook-cache")
+                    .listFiles()?.forEach { file ->
+                        if (file.name.endsWith(".json") && file.name !in expected) file.delete()
+                    }
+            }
+        }
+        val occupied = HashSet<Executable>()
         var installed = 0
         var bridge: DexKitBridge? = null
         try {
             for (config in configs) {
                 diagnostics.info("Configuration ${config.name}: ${config.rules.size} rules")
                 for ((ruleIndex, rule) in config.rules.withIndex()) {
+                    if (!rule.enabled) {
+                        diagnostics.info("${rule.name}: disabled, skipped")
+                        continue
+                    }
                     try {
                         val compiled = CompiledRule(rule)
                         val cacheKey = cacheKey(target, rule)
                         val cacheFile = cacheFile(target, config, ruleIndex)
                         val cached = readCache(cacheFile, cacheKey, loader, compiled)
-                        var selected: List<Method> = cached ?: emptyList()
+                        var selected: List<Executable> = cached ?: emptyList()
                         var matched = selected.size
                         var path = "cache"
                         var lastFailure: String? = null
@@ -109,8 +132,17 @@ internal class CustomHookEngine {
                             try {
                                 val firstUse = diagnostics.firstUse(rule.name)
                                 val failureReported = AtomicBoolean(false)
+                                val hits = java.util.concurrent.atomic.AtomicLong(0)
                                 handles += module.hook(method).intercept { chain ->
                                     firstUse?.invoke()
+                                    val hit = hits.incrementAndGet()
+                                    if (rule.trace) diagnostics.info(
+                                        "${rule.name}: hit #$hit args=${chain.args.map { describeArg(it) }}")
+                                    else if (hit == 10L || hit == 100L || hit == 1000L)
+                                        diagnostics.info("${rule.name}: $hit hits")
+                                    if (!plan.conditionMatches(chain.args)) {
+                                        return@intercept chain.proceed()
+                                    }
                                     plan.invoke(chain) { error ->
                                         if (failureReported.compareAndSet(false, true))
                                             diagnostics.warning("${rule.name}: action failed: ${error.javaClass.simpleName}")
@@ -148,6 +180,19 @@ internal class CustomHookEngine {
         return true
     }
 
+    private fun isMainProcess(packageName: String): Boolean {
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.app.Application.getProcessName()
+        } else {
+            runCatching {
+                Class.forName("android.app.ActivityThread")
+                    .getMethod("currentProcessName").invoke(null) as? String
+            }.getOrNull()
+        }
+        // Unknown process name keeps previous behavior (install).
+        return process == null || process == packageName
+    }
+
     fun detach() {
         handles.asReversed().forEach { runCatching { it.unhook() } }
         handles.clear()
@@ -159,14 +204,26 @@ internal class CustomHookEngine {
         step: Lookup,
         loader: ClassLoader,
         bridge: DexKitBridge?,
-    ): List<Method> {
+    ): List<Executable> {
         if (step == Lookup.EXACT && rule.opcodes.isBlank()) {
-            return RuleSearch.exactMethods(rule, loader)
+            return RuleSearch.exactExecutables(rule, loader)
         }
         val dex = checkNotNull(bridge)
         return RuleSearch.find(dex, rule, step).asSequence()
-            .mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
+            .mapNotNull { data ->
+                runCatching<Executable> {
+                    if (data.isConstructor) data.getConstructorInstance(loader)
+                    else data.getMethodInstance(loader)
+                }.getOrNull()
+            }
             .filter { compiled.matches(it) }.take(129).toList()
+    }
+
+    private fun describeArg(value: Any?): String = when (value) {
+        null -> "null"
+        is Number, is Boolean, is Char -> value.toString()
+        is String -> "\"" + value.take(40) + "\""
+        else -> value.javaClass.simpleName
     }
 
     internal fun matches(rule: HookRule, method: Method): Boolean = CompiledRule(rule).matches(method)
@@ -182,20 +239,37 @@ internal class CustomHookEngine {
      * of silently falling back on every call.
      */
     internal class ActionPlan internal constructor(
-        private val action: Action,
+        internal val action: Action,
         internal val constant: Any? = null,
-        private val fields: List<Pair<Field, Boolean>> = emptyList(),
-        private val replacements: List<Pair<Int, Any?>> = emptyList(),
-        private val afterConstant: Any? = null,
-        private val afterConstructor: Constructor<*>? = null,
-        private val afterArguments: Array<Any?> = emptyArray(),
+        internal val fields: List<Pair<Field, Any?>> = emptyList(),
+        private val conditionIndex: Int = -1,
+        private val conditionValue: Any? = null,
+        internal val replacements: List<Pair<Int, Any?>> = emptyList(),
+        internal val afterConstant: Any? = null,
+        internal val afterConstructor: Constructor<*>? = null,
+        internal val afterArguments: Array<Any?> = emptyArray(),
     ) {
+        fun conditionMatches(args: List<Any?>): Boolean {
+            if (conditionIndex < 0) return true
+            val actual = args.getOrNull(conditionIndex) ?: return conditionValue == null
+            return when {
+                conditionValue is Number && actual is Number ->
+                    conditionValue.toDouble() == actual.toDouble()
+                else -> conditionValue == actual
+            }
+        }
+
         fun invoke(chain: XposedInterface.Chain, reportFailure: (Throwable) -> Unit): Any? = when (action) {
             Action.SKIP, Action.NULL, Action.TRUE, Action.FALSE,
-            Action.INT, Action.LONG, Action.TEXT -> constant
+            Action.INT, Action.LONG, Action.FLOAT, Action.DOUBLE,
+            Action.BYTE, Action.SHORT, Action.CHAR, Action.TEXT -> constant
             Action.FIELDS -> {
                 try {
-                    fields.forEach { (field, value) -> field.setBoolean(null, value) }
+                    fields.forEach { (field, value) ->
+                        // Static fields set on the class; instance fields
+                        // set on the intercepted object.
+                        field.set(if (Modifier.isStatic(field.modifiers)) null else chain.thisObject, value)
+                    }
                 } catch (error: Exception) {
                     reportFailure(error)
                 }
@@ -222,32 +296,68 @@ internal class CustomHookEngine {
         }
     }
 
-    internal fun prepare(rule: HookRule, method: Method): ActionPlan = when (rule.action) {
-        Action.SKIP -> { require(method.returnType == Void.TYPE); ActionPlan(rule.action) }
-        Action.NULL -> { require(!method.returnType.isPrimitive); ActionPlan(rule.action) }
+    internal fun prepare(rule: HookRule, executable: Executable): ActionPlan {
+        val plan = prepareAction(rule, executable)
+        if (rule.condition.isBlank()) return plan
+        val condition = JSONObject(rule.condition)
+        val index = condition.getInt("index")
+        require(index in executable.parameterTypes.indices) { "Condition index out of range." }
+        val expected = convert(condition.get("equals"), executable.parameterTypes[index])
+        return ActionPlan(plan.action, plan.constant, plan.fields, index, expected,
+            plan.replacements, plan.afterConstant,
+            plan.afterConstructor, plan.afterArguments)
+    }
+
+    private fun prepareAction(rule: HookRule, executable: Executable): ActionPlan {
+        val method = executable as? Method
+        val returnType = method?.returnType ?: Void.TYPE
+        return when (rule.action) {
+        Action.SKIP -> { require(returnType == Void.TYPE); ActionPlan(rule.action) }
+        Action.NULL -> { require(method != null && !returnType.isPrimitive); ActionPlan(rule.action) }
         Action.TRUE, Action.FALSE -> {
-            require(method.returnType == Boolean::class.javaPrimitiveType ||
-                method.returnType == Boolean::class.javaObjectType)
+            require(returnType == Boolean::class.javaPrimitiveType ||
+                returnType == Boolean::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.action == Action.TRUE)
         }
         Action.INT -> {
-            require(method.returnType == Int::class.javaPrimitiveType ||
-                method.returnType == Int::class.javaObjectType)
+            require(returnType == Int::class.javaPrimitiveType ||
+                returnType == Int::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.value.toInt())
         }
         Action.LONG -> {
-            require(method.returnType == Long::class.javaPrimitiveType ||
-                method.returnType == Long::class.javaObjectType)
+            require(returnType == Long::class.javaPrimitiveType ||
+                returnType == Long::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.value.toLong())
         }
         Action.TEXT -> {
-            require(method.returnType.isAssignableFrom(String::class.java))
+            require(returnType.isAssignableFrom(String::class.java))
             ActionPlan(rule.action, constant = rule.value)
         }
-        Action.FIELDS -> ActionPlan(rule.action, fields = resolveFields(method, rule.value))
+        Action.FLOAT -> {
+            require(returnType == Float::class.javaPrimitiveType || returnType == Float::class.javaObjectType)
+            ActionPlan(rule.action, constant = rule.value.toFloat())
+        }
+        Action.DOUBLE -> {
+            require(returnType == Double::class.javaPrimitiveType || returnType == Double::class.javaObjectType)
+            ActionPlan(rule.action, constant = rule.value.toDouble())
+        }
+        Action.BYTE -> {
+            require(returnType == Byte::class.javaPrimitiveType || returnType == Byte::class.javaObjectType)
+            ActionPlan(rule.action, constant = rule.value.toByte())
+        }
+        Action.SHORT -> {
+            require(returnType == Short::class.javaPrimitiveType || returnType == Short::class.javaObjectType)
+            ActionPlan(rule.action, constant = rule.value.toShort())
+        }
+        Action.CHAR -> {
+            require(returnType == Char::class.javaPrimitiveType || returnType == Char::class.javaObjectType)
+            ActionPlan(rule.action, constant = rule.value.single())
+        }
+        Action.FIELDS -> ActionPlan(rule.action, fields = resolveFields(executable, rule.value))
         Action.ARGUMENTS, Action.BEFORE ->
-            ActionPlan(rule.action, replacements = parseReplacements(method, rule.value))
-        Action.AFTER -> afterPlan(method, rule.value)
+            ActionPlan(rule.action, replacements = parseReplacements(executable, rule.value))
+        Action.AFTER -> afterPlan(requireNotNull(method) { "AFTER needs a method." }, rule.value)
+        }
     }
 
     /**
@@ -256,24 +366,30 @@ internal class CustomHookEngine {
      * incompatible nearest field is an error rather than a reason to keep
      * searching upwards.
      */
-    internal fun resolveFields(method: Method, value: String): List<Pair<Field, Boolean>> =
+    internal fun resolveFields(executable: Executable, value: String): List<Pair<Field, Any?>> =
         value.lines().filter(String::isNotBlank).map { line ->
             val name = line.substringBefore('=').trim()
-            val assigned = line.substringAfter('=').trim().toBooleanStrict()
-            var owner: Class<*>? = method.declaringClass
+            val raw = line.substringAfter('=').trim()
+            var owner: Class<*>? = executable.declaringClass
             var field: Field? = null
             while (owner != null && field == null) {
                 field = try { owner.getDeclaredField(name) } catch (_: NoSuchFieldException) { null }
                 owner = owner.superclass
             }
             val resolved = requireNotNull(field) { "No field named $name." }
-            require(Modifier.isStatic(resolved.modifiers) && !Modifier.isFinal(resolved.modifiers) &&
-                resolved.type == Boolean::class.javaPrimitiveType)
+            require(!Modifier.isFinal(resolved.modifiers)) { "Field $name is final." }
+            // Instance fields need an intercepted object; static methods
+            // have none, so reject that combination at install time.
+            require(Modifier.isStatic(resolved.modifiers) ||
+                (executable as? Method)?.let { !Modifier.isStatic(it.modifiers) } != false) {
+                "Instance field $name needs an instance method or constructor."
+            }
             resolved.isAccessible = true
-            resolved to assigned
+            val parsed = JSONObject("{\"v\":$raw}").get("v")
+            resolved to convert(parsed, resolved.type)
         }
 
-    internal fun parseReplacements(method: Method, value: String): List<Pair<Int, Any?>> {
+    internal fun parseReplacements(method: Executable, value: String): List<Pair<Int, Any?>> {
         val json = JSONObject(value)
         return json.keys().asSequence().map { key ->
             val index = key.toInt()
@@ -366,7 +482,7 @@ internal class CustomHookEngine {
         key: String,
         loader: ClassLoader,
         compiled: CompiledRule,
-    ): List<Method>? = runCatching {
+    ): List<Executable>? = runCatching {
         // The cache lives in the target app's data directory, so its size is
         // bounded before parsing instead of trusting the file.
         val bytes = file.openRead().use { input ->
@@ -389,18 +505,26 @@ internal class CustomHookEngine {
             val owner = Class.forName(item.getString("class"), false, loader)
             val params = (0 until item.getJSONArray("parameters").length())
                 .map { item.getJSONArray("parameters").getString(it) }
-            owner.declaredMethods.single { it.name == item.getString("name") &&
-                it.parameterTypes.map(Class<*>::getName) == params && compiled.matches(it) }
+            if (item.optString("kind") == "constructor") {
+                owner.declaredConstructors.single {
+                    it.parameterTypes.map(Class<*>::getName) == params && compiled.matches(it)
+                }
+            } else {
+                owner.declaredMethods.single { it.name == item.getString("name") &&
+                    it.parameterTypes.map(Class<*>::getName) == params && compiled.matches(it) }
+            }
         }
         require(methods.distinct().size == methods.size) { "Method cache contains duplicates." }
         methods
     }.getOrNull()
 
-    private fun writeCache(file: AtomicFile, key: String, methods: List<Method>): Boolean =
+    private fun writeCache(file: AtomicFile, key: String, methods: List<Executable>): Boolean =
         runCatching {
             val data = JSONArray()
             methods.forEach { method -> data.put(JSONObject().put("class", method.declaringClass.name)
-                .put("name", method.name).put("parameters", JSONArray(method.parameterTypes.map { it.name }))) }
+                .put("name", method.name)
+                .put("kind", if (method is Constructor<*>) "constructor" else "method")
+                .put("parameters", JSONArray(method.parameterTypes.map { it.name }))) }
             require(file.baseFile.parentFile?.mkdirs() == true || file.baseFile.parentFile?.isDirectory == true)
             val bytes = JSONObject().put("identity", key).put("methods", data).toString().toByteArray()
             require(bytes.size <= MAX_CACHE_BYTES)
@@ -410,7 +534,7 @@ internal class CustomHookEngine {
             true
         }.getOrDefault(false)
 
-    private fun signature(method: Method): String = method.declaringClass.name + "." + method.name +
+    private fun signature(method: Executable): String = method.declaringClass.name + "." + method.name +
         method.parameterTypes.joinToString(",", "(", ")") { it.name }
 
     private companion object {
