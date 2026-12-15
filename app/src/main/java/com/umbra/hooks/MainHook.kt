@@ -208,7 +208,7 @@ class MainHook : XposedModule() {
         override fun getDefaultClassLoader(): ClassLoader = loader
         override fun getClassLoader(): ClassLoader = loader
         // Only package, ApplicationInfo and class loader are consumed by the
-        // custom-hooks engine; no component factory exists after the fact.
-        override fun getAppComponentFactory(): AppComponentFactory? = null
+        // custom-hooks engine; the factory is never used after the fact.
+        override fun getAppComponentFactory(): AppComponentFactory = AppComponentFactory()
     }
 }
