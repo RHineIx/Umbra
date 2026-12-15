@@ -350,12 +350,24 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 var selected = emptyList<String>()
                 for (step in RuleSearch.steps(candidate)) {
                     try {
-                        val methods = RuleSearch.find(dex, candidate, step)
-                        val picked = RuleSearch.select(candidate, methods)
-                        steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
-                        matches += methods.map { "${step.name}: ${it.descriptor}" }
-                        if (picked.isNotEmpty()) {
-                            selected = picked.map { it.descriptor }
+                        // The preview must resolve exactly like the runtime:
+                        // an exact rule without opcodes also sees inherited
+                        // methods, which a declared-class DexKit search misses.
+                        val descriptors = if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
+                            val methods = RuleSearch.exactMethods(candidate, loader)
+                            val picked = RuleSearch.select(candidate, methods)
+                            steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
+                            matches += methods.map { "${step.name}: ${RuleSearch.descriptor(it)}" }
+                            picked.map { RuleSearch.descriptor(it) }
+                        } else {
+                            val methods = RuleSearch.find(dex, candidate, step)
+                            val picked = RuleSearch.select(candidate, methods)
+                            steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
+                            matches += methods.map { "${step.name}: ${it.descriptor}" }
+                            picked.map { it.descriptor }
+                        }
+                        if (descriptors.isNotEmpty()) {
+                            selected = descriptors
                             break
                         }
                     } catch (error: Exception) {

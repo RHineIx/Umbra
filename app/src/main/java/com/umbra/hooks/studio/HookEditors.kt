@@ -159,7 +159,7 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                 if (rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO)) Field("Method name", rule.method, { change(rule.copy(method = it)) })
                 if (rule.lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO))
                     Field("Text in method", rule.needle, { change(rule.copy(needle = it)) })
-                if (rule.lookup == Lookup.AUTO) Caption("Tries exact first, then text, then the full signature. Each step must have one selected match before the next is skipped.")
+                if (rule.lookup == Lookup.AUTO) Caption("Tries exact first (including inherited methods), then the text inside that class, then the text anywhere, then the full signature. The first step with a selected match wins.")
                 TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide advanced matching" else "Advanced matching") }
                 if (advanced || rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) {
                     Field(if (rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) "Return type" else "Return type (optional)", rule.returnType, { change(rule.copy(returnType = it)) })

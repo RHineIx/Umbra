@@ -336,7 +336,7 @@
       <dl class="rows wide">
         <div>
           <dt>Class &amp; name</dt>
-          <dd>Loads the named class and examines its declared methods. With opcode filtering, DexKit is used instead.</dd>
+          <dd>Loads the named class and examines its declared and inherited methods; the nearest declaration shadows an inherited overload. With opcode filtering, DexKit is used instead.</dd>
           <dd><span class="best"><b>Best when</b> you have a stable class and method signature.</span></dd>
         </div>
         <div>
@@ -355,8 +355,8 @@
           <dd><span class="best"><b>Best when</b> names are obfuscated but the signature remains stable. Start with <code>UNIQUE</code>.</span></dd>
         </div>
         <div>
-          <dt>Exact → text → signature</dt>
-          <dd>Tries the named method, then a method referencing the supplied text, then the full signature. Each step applies the same filters and advances if selection is empty.</dd>
+          <dt>Exact → class text → text → signature</dt>
+          <dd>Tries the named method, then the supplied text inside that class, then that text anywhere in the APK, then the full signature. Each step applies the same filters and advances if selection is empty.</dd>
           <dd><span class="best"><b>Best when</b> you have all three forms of evidence and want a fallback after an app update.</span></dd>
         </div>
       </dl>
@@ -561,7 +561,7 @@
       <div class="limits">
         <div>
           <h3>Supported target surface</h3>
-          <p>The runtime hooks Java methods found through reflection or DexKit. Constructors, abstract methods, and native methods are not installed. An exact class search examines methods declared on that class, not inherited methods.</p>
+          <p>The runtime hooks Java methods found through reflection or DexKit. Constructors, abstract methods, and native methods are not installed. An exact class search also examines inherited methods, with the nearest declaration shadowing an inherited overload; <code>FIELDS</code> resolves static boolean fields through the same hierarchy.</p>
         </div>
         <div>
           <h3>No direct view injection</h3>
@@ -573,7 +573,7 @@
         </div>
         <div>
           <h3>Search and version changes</h3>
-          <p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. Resolved methods are cached for the APK files and rule definition; a cache miss or invalid entry triggers a new search. Obfuscated names and match indexes can change after updates. A cache write failure is reported in LSP Logs.</p>
+          <p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. Resolved methods are cached for the APK files and rule definition, one slot per configuration and rule position, and only after every selected method installed; a cache miss or invalid entry triggers a new search. Obfuscated names and match indexes can change after updates. A cache write failure is reported in LSP Logs.</p>
         </div>
       </div>
 

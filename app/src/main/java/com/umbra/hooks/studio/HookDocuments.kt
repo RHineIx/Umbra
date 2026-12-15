@@ -6,7 +6,7 @@ import java.util.UUID
 
 internal enum class Lookup(val label: String) {
     EXACT("Class & name"), TEXT("DexKit text"), CLASS_FIRST("Class → method"),
-    SIGNATURE("DexKit signature"), AUTO("Exact → text → signature")
+    SIGNATURE("DexKit signature"), AUTO("Exact → class text → text → signature")
 }
 
 internal enum class Selection(val label: String) {

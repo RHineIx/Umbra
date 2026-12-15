@@ -4,12 +4,70 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.query.matchers.ParameterMatcher
 import org.luckypray.dexkit.query.matchers.ParametersMatcher
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+
+/** A search step matched more methods than the engine is willing to install. */
+internal class TooManyMatchesException(message: String) : IllegalArgumentException(message)
+
+/**
+ * A rule with its matcher fields parsed once.
+ *
+ * Candidate filtering runs per method, so the parameter list, return type and
+ * count are normalized a single time here instead of on every comparison.
+ * The same compiled matcher backs DexKit results, reflected methods and the
+ * method cache, which keeps those three paths from drifting apart.
+ */
+internal class CompiledRule(private val rule: HookRule) {
+    private val returnType = rule.returnType.takeIf(String::isNotBlank)?.let(::typeName)
+    private val count = rule.count.takeIf(String::isNotBlank)?.toInt()
+    private val wanted: List<String> = if (rule.matchParameters)
+        rule.parameters.lines().map(String::trim).filter(String::isNotEmpty).map(::typeName)
+    else emptyList()
+    private val opcodes: List<String> =
+        rule.opcodes.lines().map(String::trim).filter(String::isNotEmpty)
+
+    fun matches(modifiers: Int, methodReturnType: String, parameterTypes: List<String>): Boolean {
+        if (Modifier.isAbstract(modifiers) || Modifier.isNative(modifiers)) return false
+        if (returnType != null && returnType != methodReturnType) return false
+        if (count != null && count != parameterTypes.size) return false
+        if (!RuleSearch.flagsMatch(rule, modifiers)) return false
+        if (!rule.matchParameters) return true
+        return if (rule.consecutive) {
+            wanted.isNotEmpty() && parameterTypes.windowed(wanted.size).any { window ->
+                window.indices.all { wanted[it] == "*" || wanted[it] == window[it] }
+            }
+        } else {
+            parameterTypes.size == wanted.size &&
+                parameterTypes.indices.all { wanted[it] == "*" || wanted[it] == parameterTypes[it] }
+        }
+    }
+
+    fun matches(method: Method): Boolean =
+        matches(method.modifiers, method.returnType.name, method.parameterTypes.map { it.name })
+
+    fun matches(method: MethodData): Boolean =
+        matches(method.modifiers, typeName(method.returnTypeName), method.paramTypeNames.map(::typeName))
+
+    fun opcodeMatches(method: MethodData): Boolean {
+        if (opcodes.isEmpty()) return true
+        val names = method.opNames.map(String::lowercase)
+        val codes = method.opCodes.map(Int::toString)
+        return opcodes.all { it.lowercase() in names || it in codes }
+    }
+}
 
 /** Shared DexKit search for runtime installation and the read-only rule preview. */
 internal object RuleSearch {
+    /**
+     * AUTO narrows gradually: the exact declared/inherited method, then the
+     * same class filtered by its text literal, then that literal anywhere in
+     * the APK, and only then the bare signature. The class-scoped text step
+     * runs before the APK-wide one because it is both cheaper and far less
+     * likely to select an unrelated method that happens to share the string.
+     */
     fun steps(rule: HookRule): List<Lookup> = if (rule.lookup == Lookup.AUTO)
-        listOf(Lookup.EXACT, Lookup.TEXT, Lookup.SIGNATURE) else listOf(rule.lookup)
+        listOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.TEXT, Lookup.SIGNATURE) else listOf(rule.lookup)
 
     fun find(dex: DexKitBridge, rule: HookRule, step: Lookup): List<MethodData> {
         val raw = when (step) {
@@ -32,27 +90,61 @@ internal object RuleSearch {
             }
             Lookup.AUTO -> error("AUTO is a search chain, not a search step")
         }
-        require(raw.size <= 512) { "Search returned too many methods; narrow the matcher." }
-        return raw.asSequence().filter { it.isMethod && matches(rule, it) && opcodeMatches(rule, it) }
+        if (raw.size > 512) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
+        val compiled = CompiledRule(rule)
+        return raw.asSequence().filter { it.isMethod && compiled.matches(it) && compiled.opcodeMatches(it) }
             .distinctBy { it.descriptor }.sortedBy { it.descriptor }.take(129).toList()
     }
 
-    fun matches(rule: HookRule, method: MethodData): Boolean {
-        val modifiers = method.modifiers
-        if (Modifier.isAbstract(modifiers) || Modifier.isNative(modifiers)) return false
-        if (rule.returnType.isNotBlank() && typeName(rule.returnType) != typeName(method.returnTypeName)) return false
-        if (rule.count.isNotBlank() && rule.count.toInt() != method.paramCount) return false
-        if (!flagsMatch(rule, modifiers)) return false
-        if (rule.matchParameters) {
-            val wanted = rule.parameters.lines().map(String::trim).filter(String::isNotEmpty).map(::typeName)
-            val actual = method.paramTypeNames.map(::typeName)
-            if (rule.consecutive) {
-                if (wanted.isEmpty() || actual.windowed(wanted.size).none { window ->
-                        window.indices.all { wanted[it] == "*" || wanted[it] == window[it] } }) return false
-            } else if (actual.size != wanted.size || actual.indices.any { wanted[it] != "*" && actual[it] != wanted[it] }) return false
+    /**
+     * Exact lookup by reflection, walking the superclass chain.
+     *
+     * A method the named class inherits is the method its instances actually
+     * run, so it is a valid target even though DexKit's declared-class search
+     * cannot see it. The nearest declaration shadows an inherited overload
+     * with the same signature, matching virtual dispatch.
+     */
+    fun exactMethods(rule: HookRule, loader: ClassLoader): List<Method> {
+        val compiled = CompiledRule(rule)
+        val shadowed = HashSet<String>()
+        val found = mutableListOf<Method>()
+        var owner: Class<*>? = Class.forName(typeName(rule.owner), false, loader)
+        while (owner != null && found.size <= 128) {
+            for (method in owner.declaredMethods) {
+                if (method.name != rule.method) continue
+                val signature = method.parameterTypes.joinToString(",", "(", ")") { it.name }
+                if (!shadowed.add(signature)) continue
+                if (compiled.matches(method)) {
+                    found += method
+                    if (found.size > 128) break
+                }
+            }
+            owner = owner.superclass
         }
-        return true
+        return found.sortedBy(::descriptor)
     }
+
+    /** JVM descriptor, in the same shape DexKit reports for a method. */
+    fun descriptor(method: Method): String =
+        "L${method.declaringClass.name.replace('.', '/')};->${method.name}" +
+            method.parameterTypes.joinToString("", "(", ")") { typeDescriptor(it) } +
+            typeDescriptor(method.returnType)
+
+    private fun typeDescriptor(type: Class<*>): String = when (type) {
+        Void.TYPE -> "V"
+        Boolean::class.javaPrimitiveType -> "Z"
+        Byte::class.javaPrimitiveType -> "B"
+        Short::class.javaPrimitiveType -> "S"
+        Char::class.javaPrimitiveType -> "C"
+        Int::class.javaPrimitiveType -> "I"
+        Long::class.javaPrimitiveType -> "J"
+        Float::class.javaPrimitiveType -> "F"
+        Double::class.javaPrimitiveType -> "D"
+        else -> if (type.isArray) type.name.replace('.', '/')
+            else "L${type.name.replace('.', '/')};"
+    }
+
+    fun matches(rule: HookRule, method: MethodData): Boolean = CompiledRule(rule).matches(method)
 
     fun flagsMatch(rule: HookRule, modifiers: Int): Boolean = rule.flags.none { flag -> when (flag) {
         "public" -> !Modifier.isPublic(modifiers)
@@ -63,36 +155,50 @@ internal object RuleSearch {
         else -> true
     } }
 
-    private fun opcodeMatches(rule: HookRule, method: MethodData): Boolean {
-        val wanted = rule.opcodes.lines().map(String::trim).filter(String::isNotEmpty)
-        if (wanted.isEmpty()) return true
-        val names = method.opNames.map(String::lowercase)
-        val codes = method.opCodes.map(Int::toString)
-        return wanted.all { it.lowercase() in names || it in codes }
-    }
-
     fun <T> select(rule: HookRule, values: List<T>): List<T> = when (rule.selection) {
         Selection.UNIQUE -> values.singleOrNull()?.let(::listOf).orEmpty()
         Selection.FIRST -> values.firstOrNull()?.let(::listOf).orEmpty()
         Selection.LAST -> values.lastOrNull()?.let(::listOf).orEmpty()
-        Selection.ALL -> values.also { require(it.size <= 128) { "Too many matches; narrow the rule." } }
+        Selection.ALL -> values.also {
+            if (it.size > 128) throw TooManyMatchesException("Too many matches; narrow the rule.")
+        }
         Selection.INDEX -> values.getOrNull(rule.index.toInt())?.let(::listOf).orEmpty()
     }
 }
 
 internal fun typeName(input: String): String {
     val value = input.trim()
-    val primitives = mapOf("V" to "void", "Z" to "boolean", "B" to "byte", "S" to "short",
-        "C" to "char", "I" to "int", "J" to "long", "F" to "float", "D" to "double")
-    return when {
-        value in primitives -> primitives.getValue(value)
-        value.startsWith("L") && value.endsWith(";") -> value.substring(1, value.length - 1).replace('/', '.')
-        value.startsWith("[") -> value.replace('/', '.')
-        value.endsWith("[]") -> {
-            val component = typeName(value.removeSuffix("[]"))
-            val code = primitives.entries.firstOrNull { it.value == component }?.key
-            "[" + (code ?: "L$component;")
+    return when (value) {
+        "V" -> "void"
+        "Z" -> "boolean"
+        "B" -> "byte"
+        "S" -> "short"
+        "C" -> "char"
+        "I" -> "int"
+        "J" -> "long"
+        "F" -> "float"
+        "D" -> "double"
+        else -> when {
+            value.startsWith("L") && value.endsWith(";") ->
+                value.substring(1, value.length - 1).replace('/', '.')
+            value.startsWith("[") -> value.replace('/', '.')
+            value.endsWith("[]") -> {
+                val component = typeName(value.removeSuffix("[]"))
+                val code = when (component) {
+                    "void" -> "V"
+                    "boolean" -> "Z"
+                    "byte" -> "B"
+                    "short" -> "S"
+                    "char" -> "C"
+                    "int" -> "I"
+                    "long" -> "J"
+                    "float" -> "F"
+                    "double" -> "D"
+                    else -> null
+                }
+                "[" + (code ?: "L$component;")
+            }
+            else -> value
         }
-        else -> value
     }
 }
