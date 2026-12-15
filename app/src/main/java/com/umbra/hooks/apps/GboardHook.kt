@@ -92,6 +92,30 @@ class GboardHook : BaseDynamicHook() {
         onPackageLoaded(targetClassLoader)
     }
 
+    // Module updated while Gboard kept running: Application.attach already
+    // fired, so run the same initialization directly against the live
+    // context. Hooks reinstall immediately; flag values Gboard already read
+    // and cached during its startup may still need a Gboard restart.
+    override fun handleHotReload(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageLoadedParam,
+        context: Context,
+    ) {
+        xposedModule = module
+        targetClassLoader = context.classLoader
+        logsEnabled = PrefsManager.getHookInt(module, Constants.KEY_GLOBAL_LOGS, 0) == 1
+        onPackageLoaded(targetClassLoader)
+        if (context.packageName == GBOARD_PACKAGE && initialized.compareAndSet(false, true)) {
+            try {
+                initializeClipboardHooks(context)
+                logInfo("[HOT-RELOAD] Gboard hooks reinstalled after module update.")
+            } catch (t: Throwable) {
+                initialized.set(false)
+                logError("[ERROR] Gboard hot-reload initialization failed.", t)
+            }
+        }
+    }
+
     private fun initializeClipboardHooks(context: Context) {
         targetClassLoader = context.classLoader
         // Retry if the provider was not yet resolvable at package-load time.

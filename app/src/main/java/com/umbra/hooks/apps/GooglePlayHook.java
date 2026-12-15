@@ -62,6 +62,14 @@ public final class GooglePlayHook {
         // Wait for a real context before scanning, reading the version or publishing status.
     }
 
+    /** Module updated in a running Play process: attach already fired, install now. */
+    public void startHotReload(Context ctx) {
+        if (detached || ctx == null || !PACKAGE.equals(ctx.getPackageName())) return;
+        context = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        install(ctx.getClassLoader(), ctx);
+        publish(null);
+    }
+
     private void add(Executable method, XposedInterface.Hooker hooker) {
         handles.add(module.hook(method).intercept(hooker));
     }

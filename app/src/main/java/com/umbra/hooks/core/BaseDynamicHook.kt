@@ -116,6 +116,29 @@ abstract class BaseDynamicHook : AppHook {
         if (!detached) onPackageLoaded(targetClassLoader)
     }
 
+    override fun handleHotReload(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageLoadedParam,
+        context: Context,
+    ) {
+        if (detached || param.packageName !in targetPackages || !started.compareAndSet(false, true)) return
+        xposedModule = module
+        targetClassLoader = context.classLoader
+        logsEnabled = PrefsManager.getHookInt(module, Constants.KEY_GLOBAL_LOGS, 0) == 1
+        // Mirror the cold-start order (early hooks first, then the attached
+        // initialization) but run the attached step now: Application.attach
+        // already happened in this process and will not fire again.
+        if (!detached) onPackageLoaded(targetClassLoader)
+        if (!detached && attached.compareAndSet(false, true)) {
+            try {
+                onAppAttached(context)
+            } catch (t: Throwable) {
+                logError("[ERROR] Hot-reload initialization failed.", t)
+            }
+        }
+        logInfo("[HOT-RELOAD] Reinstalled after module update without process restart.")
+    }
+
     open fun onPackageLoaded(classLoader: ClassLoader) {}
 
     private fun identity(context: Context): String? = runCatching {

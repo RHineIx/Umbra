@@ -69,3 +69,19 @@ hierarchy, prepare-time argument validation, the `AUTO` step order, and
 the too-many-matches limit. Actual installation, first use and behavior
 in a target app still require device testing with LSP Logs filtered by
 `Umbra-CustomHooks`.
+
+## Module updates and hot reload
+
+The cache identity deliberately excludes the Umbra version, so updating the
+module does not invalidate target caches. The cache file lives in the target
+app's data directory and survives reboots; clearing the target's data or
+uninstalling it removes the cache.
+
+Hooks live in the target process, so a module update only takes effect when
+that process restarts or the framework hot-reloads the module into it.
+Umbra declares `autoHotReload` and implements both halves: the old
+generation detaches in `onHotReloading`, and the new generation reinstalls
+built-in hooks, custom hooks and the Play hook in `onHotReloaded` against
+the live Application instead of waiting for `Application.attach`, which
+already fired. Values a target read and cached during its own startup
+(for example Gboard flag decisions) can still require a target restart.
