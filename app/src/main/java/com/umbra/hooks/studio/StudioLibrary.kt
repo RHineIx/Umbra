@@ -87,9 +87,11 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
-    var draft by mutableStateOf<HookConfig?>(null)
+    private val draftState = mutableStateOf<HookConfig?>(null)
+    var draft: HookConfig?
+        get() = draftState.value
         set(value) {
-            field = value
+            draftState.value = value
             // Persist the unsaved draft so process death does not lose
             // editing work. Stored raw: intermediate states may be invalid.
             val prefs = getApplication<Application>()
