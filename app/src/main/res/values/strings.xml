@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Umbra</string>
-    <string name="app_description">By @RHibeIx</string>
+    <string name="app_description">By @RHineIx</string>
     
     <string name="title_lsposed_module">LSPosed Module</string>
     <string name="title_module_activated">Module Activated</string>
@@ -65,7 +65,6 @@
     <string name="desc_hide_icon">Remove app icon from app drawer</string>
     <string name="toast_icon_hidden">Icon hidden. Open via LSPosed manager.</string>
     <string name="toast_settings_failed">Failed to save settings</string>
-    <string name="toast_service_disconnected">Xposed service disconnected</string>
     
     <string name="app_version_format">App Version: v%1$s</string>
     <string name="developer_info">Developer: RHine</string>
@@ -83,7 +82,6 @@
     <string name="billing_pending">No hook report yet.</string>
     <string name="billing_ready">Last reported: account and checkout hooks detected</string>
     <string name="billing_unsupported">Last reported: unsupported Play Store build</string>
-    <string name="billing_service_off">Enable Umbra in your Xposed manager before using this feature.</string>
     <string name="billing_verify">Always verify the account and amount in the purchase confirmation. Changes affect new purchase flows.</string>
     <string name="billing_store_unavailable">Google Play Store could not be opened.</string>
     <string name="billing_version">Play Store version: %1$s</string>

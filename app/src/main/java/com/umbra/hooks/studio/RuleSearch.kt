@@ -43,7 +43,7 @@ internal class CompiledRule(private val rule: HookRule) {
         }
     }
 
-    fun matches(method: Method): Boolean =
+    fun matches(method: Method): Boolean = !method.isBridge && !method.isSynthetic &&
         matches(method.modifiers, method.returnType.name, method.parameterTypes.map { it.name })
 
     fun matches(method: MethodData): Boolean =
@@ -71,7 +71,7 @@ internal object RuleSearch {
 
     fun find(dex: DexKitBridge, rule: HookRule, step: Lookup): List<MethodData> {
         val raw = when (step) {
-            Lookup.EXACT -> dex.findMethod { matcher { declaredClass(typeName(rule.owner)); name(rule.method) } }
+            Lookup.EXACT -> dex.findMethod { matcher { declaredClass(typeName(rule.owner)); name(rule.method.trim()) } }
             Lookup.TEXT -> dex.findMethod { matcher { usingStrings(rule.needle) } }
             Lookup.CLASS_FIRST -> dex.findMethod { matcher { declaredClass(typeName(rule.owner)); usingStrings(rule.needle) } }
             Lookup.SIGNATURE -> dex.findMethod {
@@ -90,10 +90,17 @@ internal object RuleSearch {
             }
             Lookup.AUTO -> error("AUTO is a search chain, not a search step")
         }
-        if (raw.size > 512) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
+        // The cap applies after filtering: a common string literal can
+        // legitimately appear in thousands of methods while the rule's
+        // signature narrows it to one. Only an absurd raw result is
+        // rejected outright, to bound memory on pathological rules.
+        if (raw.size > 8192) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
         val compiled = CompiledRule(rule)
-        return raw.asSequence().filter { it.isMethod && compiled.matches(it) && compiled.opcodeMatches(it) }
-            .distinctBy { it.descriptor }.sortedBy { it.descriptor }.take(129).toList()
+        val filtered = raw.asSequence()
+            .filter { it.isMethod && compiled.matches(it) && compiled.opcodeMatches(it) }
+            .distinctBy { it.descriptor }.sortedBy { it.descriptor }.take(513).toList()
+        if (filtered.size > 512) throw TooManyMatchesException("Search returned too many methods; narrow the matcher.")
+        return filtered.take(129)
     }
 
     /**
@@ -111,7 +118,11 @@ internal object RuleSearch {
         var owner: Class<*>? = Class.forName(typeName(rule.owner), false, loader)
         while (owner != null && found.size <= 128) {
             for (method in owner.declaredMethods) {
-                if (method.name != rule.method) continue
+                // Bridge/synthetic methods share the name but are compiler
+                // artifacts; hooking one instead of the real method (or
+                // counting it against UNIQUE) is never intended.
+                if (method.isBridge || method.isSynthetic) continue
+                if (method.name != rule.method.trim()) continue
                 val signature = method.parameterTypes.joinToString(",", "(", ")") { it.name }
                 if (!shadowed.add(signature)) continue
                 if (compiled.matches(method)) {
@@ -143,8 +154,6 @@ internal object RuleSearch {
         else -> if (type.isArray) type.name.replace('.', '/')
             else "L${type.name.replace('.', '/')};"
     }
-
-    fun matches(rule: HookRule, method: MethodData): Boolean = CompiledRule(rule).matches(method)
 
     fun flagsMatch(rule: HookRule, modifiers: Int): Boolean = rule.flags.none { flag -> when (flag) {
         "public" -> !Modifier.isPublic(modifiers)
@@ -196,7 +205,11 @@ internal fun typeName(input: String): String {
                     "double" -> "D"
                     else -> null
                 }
-                "[" + (code ?: "L$component;")
+                // Multi-dimensional arrays recurse to a descriptor such
+                // as "[I" or "[Ljava.lang.String;", which only needs one
+                // more '[' — wrapping it as a class name corrupts it.
+                if (component.startsWith("[")) "[$component"
+                else "[" + (code ?: "L$component;")
             }
             else -> value
         }

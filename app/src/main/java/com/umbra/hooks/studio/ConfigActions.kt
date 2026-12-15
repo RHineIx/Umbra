@@ -19,7 +19,12 @@ import androidx.compose.ui.unit.dp
 internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
     val inScope = model.scope?.containsAll(item.targets()) == true
     val pending = model.awaiting == item.id
-    val synced = model.applied == runCatching { RuntimeSnapshot.encode(model.configs) }.getOrNull()
+    // Encoding validates and serializes every config; do it once per
+    // library change, not on every recomposition of every card.
+    val desired = remember(model.configs) {
+        runCatching { RuntimeSnapshot.encode(model.configs) }.getOrNull()
+    }
+    val synced = model.applied == desired
     val active = item.selected && inScope && synced
     val canAct = !model.busy && model.connected
 
@@ -46,6 +51,11 @@ internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
     }
 }
 
+private val BUILT_IN_SCOPE = setOf(
+    "com.google.android.inputmethod.latin", "com.android.vending",
+    "ru.iiec.pydroid3", "org.picquantmedia.grafika", "com.michaldrabik.showly2",
+)
+
 @Composable
 internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -67,6 +77,7 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(label, style = MaterialTheme.typography.titleSmall)
                             Caption(pkg)
+                            if (pkg in BUILT_IN_SCOPE) Caption("Built-in Umbra tweak target — removing it disables that tweak too.")
                         }
                         when {
                             granted -> TextButton(enabled = !model.busy, onClick = { removing = pkg }) { Text("Remove") }
@@ -91,8 +102,14 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
 @Composable
 internal fun AppIcon(packageName: String) {
     val context = LocalContext.current
-    val bitmap = remember(packageName) {
-        runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(48, 48).asImageBitmap() }.getOrNull()
+    // Icon decoding is disk + raster work; keep it off the main thread.
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, packageName) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                context.packageManager.getApplicationIcon(packageName).toBitmap(48, 48).asImageBitmap()
+            }.getOrNull()
+        }
     }
-    if (bitmap != null) Image(bitmap, contentDescription = null, modifier = Modifier.size(40.dp))
+    if (bitmap != null) Image(bitmap!!, contentDescription = null, modifier = Modifier.size(40.dp))
+    else Spacer(Modifier.size(40.dp))
 }

@@ -40,6 +40,8 @@ public final class GooglePlayHook {
     private volatile boolean detached;
     private volatile Method accountListMethod;
     private boolean discoveryAttempted;
+    private volatile Account cachedChoice;
+    private volatile long cachedChoiceAt;
     private final java.util.concurrent.atomic.AtomicBoolean overrideObserved = new java.util.concurrent.atomic.AtomicBoolean();
 
     public GooglePlayHook(XposedModule module) { this.module = module; }
@@ -84,6 +86,8 @@ public final class GooglePlayHook {
         handles.clear();
         accountSource = null;
         accountListMethod = null;
+        cachedChoice = null;
+        discoveryAttempted = false;
         context = null;
         storeVersion = null;
     }
@@ -211,7 +215,15 @@ public final class GooglePlayHook {
 
     private Account selected(Object source) {
         if (!ready || !checkoutReady || detached || Boolean.TRUE.equals(publishing.get())) return null;
+        // Account getters can be called in bursts; publish() does IPC to
+        // the Umbra bridge. A two-second cache keeps selection changes
+        // responsive without blocking Play threads on every call.
+        long now = android.os.SystemClock.elapsedRealtime();
+        Account cached = cachedChoice;
+        if (cached != null && now - cachedChoiceAt < 2000) return cached;
         Account choice = publish(source);
+        cachedChoice = choice;
+        cachedChoiceAt = now;
         if (choice != null && overrideObserved.compareAndSet(false, true)) {
             module.log(Log.INFO, TAG, "Selected account returned to a hooked route (identity omitted)");
         }

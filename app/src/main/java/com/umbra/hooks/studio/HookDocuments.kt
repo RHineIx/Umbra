@@ -79,6 +79,9 @@ internal data class HookRule(
         if (matchParameters && consecutive && parameters.isBlank()) return "Enter at least one consecutive parameter type."
         if (flags.count { it in setOf("public", "protected", "private") } > 1) return "Choose only one visibility."
         if (returnType.isNotBlank() && !validType(returnType.trim(), true)) return "Enter a valid return type."
+        if (opcodes.lines().map(String::trim).filter(String::isNotEmpty)
+                .any { !Regex("[a-z][a-z0-9_-]*|[0-9]{1,3}").matches(it.lowercase()) })
+            return "Enter one Dalvik opcode name or number per line."
         if (!allows(action)) return "The selected action is incompatible with the return type."
         if (action == Action.INT && value.toIntOrNull() == null) return "Enter a 32-bit integer."
         if (action == Action.LONG && value.toLongOrNull() == null) return "Enter a 64-bit integer."
@@ -94,10 +97,11 @@ internal data class HookRule(
             Action.AFTER -> type !in setOf("void", "V")
             Action.SKIP -> type in setOf("void", "V")
             Action.NULL -> type !in primitives
-            Action.TRUE, Action.FALSE -> type in setOf("boolean", "Z")
-            Action.INT -> type in setOf("int", "I")
-            Action.LONG -> type in setOf("long", "J")
-            Action.TEXT -> type in setOf("java.lang.String", "Ljava/lang/String;")
+            Action.TRUE, Action.FALSE -> type in setOf("boolean", "Z", "java.lang.Boolean", "Ljava/lang/Boolean;")
+            Action.INT -> type in setOf("int", "I", "java.lang.Integer", "Ljava/lang/Integer;")
+            Action.LONG -> type in setOf("long", "J", "java.lang.Long", "Ljava/lang/Long;")
+            Action.TEXT -> type in setOf("java.lang.String", "Ljava/lang/String;",
+                "java.lang.CharSequence", "Ljava/lang/CharSequence;", "java.lang.Object", "Ljava/lang/Object;")
         }
     }
 

@@ -95,14 +95,21 @@ class PydroidHook : BaseDynamicHook() {
                     val resId = activity.resources.getIdentifier(TARGET_VIEW_NAME, "id", activity.packageName)
                     
                     if (resId != 0) {
+                        var attempts = 0
                         val layoutListener = object : ViewTreeObserver.OnGlobalLayoutListener {
                             override fun onGlobalLayout() {
-                                val targetView = activity.findViewById<View>(resId)
-                                if (targetView != null && targetView.visibility != View.GONE) {
-                                    nukeView(targetView)
-                                    logInfo("[UI] Target view '$TARGET_VIEW_NAME' neutralized.")
-                                    
-                                    if (rootView.viewTreeObserver.isAlive) {
+                                // Always retire: a view that starts GONE or
+                                // never appears must not accumulate one
+                                // listener (capturing the Activity) per resume.
+                                try {
+                                    val targetView = activity.findViewById<View>(resId)
+                                    if (targetView != null && targetView.visibility != View.GONE) {
+                                        nukeView(targetView)
+                                        logInfo("[UI] Target view '$TARGET_VIEW_NAME' neutralized.")
+                                        attempts = Int.MAX_VALUE
+                                    }
+                                } finally {
+                                    if (++attempts >= 30 && rootView.viewTreeObserver.isAlive) {
                                         rootView.viewTreeObserver.removeOnGlobalLayoutListener(this)
                                     }
                                 }

@@ -226,15 +226,18 @@ internal class CustomHookEngine {
         Action.SKIP -> { require(method.returnType == Void.TYPE); ActionPlan(rule.action) }
         Action.NULL -> { require(!method.returnType.isPrimitive); ActionPlan(rule.action) }
         Action.TRUE, Action.FALSE -> {
-            require(method.returnType == Boolean::class.javaPrimitiveType)
+            require(method.returnType == Boolean::class.javaPrimitiveType ||
+                method.returnType == Boolean::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.action == Action.TRUE)
         }
         Action.INT -> {
-            require(method.returnType == Int::class.javaPrimitiveType)
+            require(method.returnType == Int::class.javaPrimitiveType ||
+                method.returnType == Int::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.value.toInt())
         }
         Action.LONG -> {
-            require(method.returnType == Long::class.javaPrimitiveType)
+            require(method.returnType == Long::class.javaPrimitiveType ||
+                method.returnType == Long::class.javaObjectType)
             ActionPlan(rule.action, constant = rule.value.toLong())
         }
         Action.TEXT -> {

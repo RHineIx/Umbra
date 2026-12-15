@@ -225,7 +225,7 @@ private fun LibraryPage(model: StudioLibrary) {
                                 }
                             }
                         }
-                        val otherTargets = item.targets().filterNot { it == item.name }
+                        val otherTargets = item.targets().drop(1)
                         if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
                         ConfigActions(model, item)
                         item.targets().firstOrNull()?.let { packageName ->
@@ -265,6 +265,8 @@ private fun LibraryPage(model: StudioLibrary) {
             },
             confirmButton = { TextButton(onClick = {
                 try {
+                    // Bound the paste before parsing it on the main thread.
+                    require(raw.toByteArray().size <= 512 * 1024) { "JSON is too large." }
                     val parsed = HookConfig.importDocument(JSONObject(raw))
                     model.edit(item)
                     model.draft = parsed.copy(id = item.id, selected = item.selected)
@@ -297,7 +299,7 @@ private fun SourcesPage(model: StudioLibrary) {
                     TextButton(enabled = !model.busy, onClick = { remove = source.url }) { Text("Remove") }
                 }
             } }
-            if (expanded == source.url) items(source.entries) { entry ->
+            if (expanded == source.url) items(source.entries, key = { it.url }) { entry ->
                 StudioCard {
                     StudioTitle(entry.name)
                     Caption((listOf(entry.version) + entry.packages).joinToString(" · "))

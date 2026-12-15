@@ -165,4 +165,31 @@ class CustomHookEngineTest {
         val emptyConsecutive = HookRule(name = "Empty", matchParameters = true, consecutive = true, parameters = "")
         assertFalse(engine.matches(emptyConsecutive, pair))
     }
+
+    @Test fun multiDimensionalArrayTypeNames() {
+        assertEquals("[I", typeName("int[]"))
+        assertEquals("[[I", typeName("int[][]"))
+        assertEquals("[[[Ljava.lang.String;", typeName("java.lang.String[][][]"))
+        assertEquals("[Ljava.lang.String;", typeName("Ljava/lang/String;[]"))
+    }
+
+    @Test fun wrapperReturnActionsAndOpcodeValidation() {
+        class Wrappers {
+            fun boxedFlag(): Boolean? = null
+            fun boxedCount(): Int? = null
+        }
+        val flag = Wrappers::class.java.getDeclaredMethod("boxedFlag")
+        val count = Wrappers::class.java.getDeclaredMethod("boxedCount")
+        assertEquals(true, engine.prepare(HookRule(action = Action.TRUE), flag).constant)
+        assertEquals(7, engine.prepare(HookRule(action = Action.INT, value = "7"), count).constant)
+        assertTrue(HookRule(name = "x", opcodes = "invoke-virtual\n0x6e").problem() != null)
+        assertEquals(null, HookRule(name = "x", owner = "java.lang.String", method = "length",
+            opcodes = "invoke-virtual\n110").problem())
+    }
+
+    @Test fun exactLookupTrimsMethodNameAndSkipsBridge() {
+        val rule = HookRule(name = "Inherited", owner = Target::class.java.name, method = "  inherited  ")
+        val loader = requireNotNull(Target::class.java.classLoader)
+        assertEquals(1, RuleSearch.exactMethods(rule, loader).size)
+    }
 }

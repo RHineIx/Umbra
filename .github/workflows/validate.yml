@@ -1,5 +1,6 @@
 name: Validate Umbra hooks
 on:
+  pull_request:
   push:
     branches:
       - main
@@ -31,10 +32,10 @@ jobs:
           command -v sdkmanager
           test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-      - name: Compile and test debug APK
+      - name: Compile debug and release (R8) APKs and run tests
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
           name: Umbra-debug

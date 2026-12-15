@@ -30,3 +30,8 @@ captures/
 .clang-tidy
 app/keystore.properties
 app/keystore.jks
+*.jks
+*.keystore
+keystore.properties
+release_artifacts/
+**/mapping.txt

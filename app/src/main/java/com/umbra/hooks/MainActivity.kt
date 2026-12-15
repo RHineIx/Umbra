@@ -60,6 +60,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun onServiceDied(service: XposedService) {
+                // A stale death callback must not clear a newer binding.
+                if (xposedService !== service) return
                 xposedService = null
                 activityRef.get()?.let { activity ->
                     activity.runOnUiThread { activity.updateFramework(null) }

@@ -1,6 +1,6 @@
 # Gboard compatibility and resilience
 
-This branch changes only Gboard clipboard/retention and spacebar internals,
+This document covers only Gboard clipboard/retention and spacebar internals,
 plus tests and the validation workflow. No new network access, downloaded
 mapping database or changes to Google Play.
 

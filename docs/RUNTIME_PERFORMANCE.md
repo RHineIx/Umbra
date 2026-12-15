@@ -1,6 +1,6 @@
 # Runtime performance pass
 
-This branch reduces redundant work without changing discovery fingerprints,
+Umbra reduces redundant work without changing discovery fingerprints,
 cache identity schemas, account authorization or visual design.
 
 - All three exact APK identity paths share a streaming SHA-256 helper. Full

@@ -72,7 +72,7 @@ class ShowlyHook : BaseDynamicHook() {
                         } catch (_: Exception) {}
                     }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 logError("[WARN] Failed to hook premium class: $className", e)
             }
         }
@@ -84,14 +84,16 @@ class ShowlyHook : BaseDynamicHook() {
                 try {
                     val clazz = classLoader.loadClass(parts[0])
                     clazz.declaredMethods.forEach { m ->
-                        if (m.name == parts[1]) {
+                        // onStart is void by contract; never return null
+                        // from a primitive-returning namesake.
+                        if (m.name == parts[1] && !m.returnType.isPrimitive) {
                             // Register Hook for API 102 Detach
                             val hookHandle = xposedModule.hook(m).intercept { null }
                             registerHook(hookHandle)
                             logInfo("[SUCCESS] Lifecycle Sync execution neutralized for ${parts[0]}")
                         }
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     logError("[WARN] Failed to neutralize sync on ${parts[0]}", e)
                 }
             }

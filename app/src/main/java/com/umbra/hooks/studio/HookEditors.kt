@@ -100,7 +100,7 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
 }
 
 private fun ruleStatus(config: HookConfig, rule: HookRule): String =
-    if (config.selected) "Configured for runtime · restart target app to install"
+    if (config.selected) "Enabled in library · scope and sync state are shown on the configuration card"
     else "Saved in library · enable to install"
 
 @Composable
@@ -139,10 +139,16 @@ private fun <T> Choices(values: List<T>, current: T, label: (T) -> String, selec
 
 @Composable
 internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule, change: (HookRule) -> Unit, save: () -> Unit) {
-    var advanced by rememberSaveable { mutableStateOf(rule.returnType.isNotEmpty() || rule.matchParameters || rule.flags.isNotEmpty() ||
+    // Editor state belongs to one rule of one configuration; keying it
+    // prevents validation errors and expanded sections leaking into the
+    // next rule the user opens.
+    val editorKey = config.id + ":" + model.ruleIndex
+    var advanced by rememberSaveable(editorKey) { mutableStateOf(rule.returnType.isNotEmpty() || rule.matchParameters || rule.flags.isNotEmpty() ||
         rule.opcodes.isNotEmpty() || rule.count.isNotEmpty()) }
-    var validate by rememberSaveable { mutableStateOf(false) }
+    var validate by rememberSaveable(editorKey) { mutableStateOf(false) }
     var testTarget by rememberSaveable(config.id) { mutableStateOf(config.targets().firstOrNull().orEmpty()) }
+    val effectiveTestTarget = if (testTarget in config.targets()) testTarget
+        else config.targets().firstOrNull().orEmpty()
     var targetMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -228,14 +234,14 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
             if (config.targets().isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { targetMenu = true }) { Text("Test in: $testTarget") }
+                        TextButton(onClick = { targetMenu = true }) { Text("Test in: $effectiveTestTarget") }
                         DropdownMenu(expanded = targetMenu, onDismissRequest = { targetMenu = false }) {
                             config.targets().forEach { pkg -> DropdownMenuItem(text = { Text(pkg) }, onClick = { testTarget = pkg; targetMenu = false }) }
                         }
                     }
-                    OutlinedButton(enabled = !model.busy && testTarget.isNotBlank(), onClick = {
+                    OutlinedButton(enabled = !model.busy && effectiveTestTarget.isNotBlank(), onClick = {
                         validate = true
-                        if (rule.problem() == null) model.testRule(testTarget, rule)
+                        if (rule.problem() == null) model.testRule(effectiveTestTarget, rule)
                     }) { Text("Try rule") }
                 }
             }

@@ -3,12 +3,15 @@ package com.umbra.hooks.apps
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.Context
 import android.content.SharedPreferences
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import com.google.android.material.tabs.TabLayout
 import com.umbra.hooks.core.BaseDynamicHook
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
 import org.luckypray.dexkit.DexKitBridge
 
 @SuppressLint("NewApi")
@@ -25,11 +28,24 @@ class GrafikaHook : BaseDynamicHook() {
     private val pendingPremiumClasses = mutableSetOf<String>()
     private val hookedPremiumClasses = mutableSetOf<String>()
     private var applicationInitialized = false
+    @Volatile private var tabRemoved = false
 
     companion object {
         private const val INTEGRITY_ACTIVITY = "com.grafika.app.integrity.AppIntegrityActivity"
         private const val KEY_PREMIUM_TARGETS = "grafika_premium_targets"
         private const val KEY_PAIRIP_TARGET = "grafika_pairip_target"
+    }
+
+    // Hot reload lands in a process whose GrafikaApplication.onCreate
+    // already returned, so the deferral gate must open before the base
+    // class applies cached hooks, or premium hooks wait forever.
+    override fun handleHotReload(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageLoadedParam,
+        context: Context,
+    ) {
+        synchronized(premiumHookLock) { applicationInitialized = true }
+        super.handleHotReload(module, param, context)
     }
 
     override fun hasValidCache(cachePrefs: SharedPreferences): Boolean {
@@ -99,12 +115,20 @@ class GrafikaHook : BaseDynamicHook() {
                 if (m.name.contains("checkLicense", ignoreCase = true) ||
                     m.name.contains("Paywall", ignoreCase = true) ||
                     m.name.contains("ErrorDialog", ignoreCase = true)) {
-                    val hookHandle = xposedModule.hook(m).intercept { null }
-                    registerHook(hookHandle)
+                    // Returning null from a primitive-returning method
+                    // would throw inside Grafika; only neutralize
+                    // void/reference methods, force boolean ones false.
+                    if (m.returnType == Void.TYPE ||
+                        m.returnType == Boolean::class.javaPrimitiveType ||
+                        !m.returnType.isPrimitive) {
+                        val replacement: Any? =
+                            if (m.returnType == Boolean::class.javaPrimitiveType) false else null
+                        registerHook(xposedModule.hook(m).intercept { replacement })
+                    }
                 }
             }
             logInfo("[SUCCESS] Pairip integrity checks neutralized.")
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             logInfo("[WARN] Pairip LicenseClient not found. Assuming removed or fully obfuscated.")
         }
     }
@@ -248,8 +272,12 @@ class GrafikaHook : BaseDynamicHook() {
             for (field in tabFields) {
                 field.isAccessible = true
                 val tabLayout = field.get(activity) as? TabLayout
-                if (tabLayout != null && tabLayout.tabCount >= 3) {
+                // Remove exactly once: this runs on every StartActivity
+                // resume until the label tweak succeeds, and removing
+                // index 2 repeatedly would eat real tabs.
+                if (!tabRemoved && tabLayout != null && tabLayout.tabCount >= 3) {
                     tabLayout.removeTabAt(2)
+                    tabRemoved = true
                     logInfo("[UI] Broken Account Tab neutralized.")
                 }
             }

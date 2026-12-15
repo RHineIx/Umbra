@@ -47,7 +47,7 @@ class GboardHook : BaseDynamicHook() {
     }
 
     private val initialized = AtomicBoolean(false)
-    private var providerHookInstalled = false
+    @Volatile private var providerHookInstalled = false
     private val dynamicReady = AtomicBoolean(false)
     private val withinCapacityLogged = AtomicBoolean(false)
     private val overCapacityLogged = AtomicBoolean(false)
@@ -63,6 +63,8 @@ class GboardHook : BaseDynamicHook() {
         internal const val CACHE_SCHEMA_KEY = "gboard_hook_schema"
         internal const val CACHE_SCHEMA = GboardRules.SCHEMA
         private const val TARGET_BUILD_KEY = "gboard_target_build"
+        private const val KEY_IDENTITY_STAT = "gboard_identity_stat"
+        private const val KEY_IDENTITY_KEY = "gboard_identity_key"
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
         private const val MAX_CLIPBOARD_LIMIT = GboardRules.MAX_CLIPBOARD_LIMIT
         private const val MAX_RETENTION_DAYS = 3650
@@ -128,10 +130,24 @@ class GboardHook : BaseDynamicHook() {
         // Exact content identity (including splits). Hash once per process,
         // never on clipboard queries or key presses. An unreadable APK disables
         // persistent caching, not discovery for the current process.
+        // Memoize the content hash against file stat (path/length/mtime
+        // + version): hashing all splits on every Gboard start is
+        // main-thread I/O on the keyboard's critical path. Any real
+        // update changes the stat and forces a rehash.
+        val paths = listOf(context.applicationInfo.sourceDir) +
+            context.applicationInfo.splitSourceDirs.orEmpty()
+        val stat = (listOf(version.toString(), info.lastUpdateTime.toString()) + paths.map { path ->
+            val file = File(path); "$path:${file.length()}:${file.lastModified()}"
+        }).joinToString("|")
         val buildKey = runCatching {
-            GboardRules.buildKey(version, info.versionName, info.lastUpdateTime,
+            if (cache.getString(KEY_IDENTITY_STAT, null) == stat) {
+                cache.getString(KEY_IDENTITY_KEY, null)?.let { return@runCatching it }
+            }
+            val key = GboardRules.buildKey(version, info.versionName, info.lastUpdateTime,
                 GboardRules.sha256(File(context.applicationInfo.sourceDir)),
                 context.applicationInfo.splitSourceDirs.orEmpty().map { GboardRules.sha256(File(it)) })
+            cache.edit().putString(KEY_IDENTITY_STAT, stat).putString(KEY_IDENTITY_KEY, key).apply()
+            key
         }.getOrNull()
         if (buildKey != null && cache.getString(TARGET_BUILD_KEY, null) == buildKey && hasValidCache(cache)) {
             applyHooks(targetClassLoader, cache)
