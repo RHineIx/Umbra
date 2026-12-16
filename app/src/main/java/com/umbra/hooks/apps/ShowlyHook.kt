@@ -17,9 +17,15 @@ class ShowlyHook : BaseDynamicHook() {
     override val prefsCacheName = "umbra_showly_cache"
     override val successToastMessage = "Umbra: Showly optimized & patched. Please restart."
 
-    // v2: explicit validated method lists instead of bare class names;
-    // older caches are invalidated and rediscovered.
-    override val discoveryRulesVersion = 2
+    // v3: sync targets carry their parameter types (the real candidate
+    // is onStart(LifecycleOwner), which v2 rejected) and a premium-only
+    // cache is partial, not sealed. Bumping invalidates the broken v2
+    // cache on device and forces rediscovery.
+    override val discoveryRulesVersion = 3
+
+    // Rediscovery after a partial cache re-applies in the same process;
+    // never hook the same method twice.
+    private val installed = mutableSetOf<String>()
 
     companion object {
         private const val KEY_PREMIUM_TARGETS = "showly_premium_targets"
@@ -30,29 +36,27 @@ class ShowlyHook : BaseDynamicHook() {
         return cachePrefs.contains(KEY_PREMIUM_TARGETS) && cachePrefs.contains(KEY_SYNC_TARGETS)
     }
 
+    override fun isCacheComplete(cachePrefs: SharedPreferences): Boolean {
+        val premium = cachePrefs.getStringSet(KEY_PREMIUM_TARGETS, emptySet()).orEmpty()
+        val sync = cachePrefs.getStringSet(KEY_SYNC_TARGETS, emptySet()).orEmpty()
+        return premium.isNotEmpty() && sync.isNotEmpty()
+    }
+
     override fun performSearchSynchronous(bridge: DexKitBridge, cachePrefs: SharedPreferences) {
-        // Two independent queries must agree on one premium class: the
-        // class using the premium key, and the owners of every method
-        // using it. Ambiguity on either side fails closed.
         val classCandidates = bridge.findClass {
             matcher {
                 usingStrings("KEY_PREMIUM")
             }
         }.map { it.toEvidence() }
-        val stringMethodOwners = bridge.findMethod {
-            matcher {
-                usingStrings("KEY_PREMIUM")
-            }
-        }.map { it.className }.toSet()
-        val premium = PremiumHookRules.showlyPremium(classCandidates, stringMethodOwners)
-        if (premium != null) {
-            logInfo("[SEARCH] Validated premium class ${premium.owner} " +
-                "(${premium.booleanMethods.size} boolean methods).")
+        val premium = PremiumHookRules.showlyPremium(classCandidates)
+        if (premium.value.isNotEmpty()) {
+            logInfo("[SEARCH] Premium classes " + premium.value.joinToString {
+                "${it.owner}(${it.booleanMethods.size} boolean methods)" } + ".")
         } else {
-            logInfo("[SEARCH] No unique validated premium class " +
-                "(${classCandidates.size} class candidates, " +
-                "${stringMethodOwners.size} string-method owners); premium hook skipped.")
+            logInfo("[SEARCH] No premium class (${classCandidates.size} candidates); " +
+                "premium hook skipped.")
         }
+        premium.diagnostics.forEach { logInfo("[SEARCH] Premium candidate: $it") }
 
         val syncCandidates = bridge.findMethod {
             matcher {
@@ -61,21 +65,23 @@ class ShowlyHook : BaseDynamicHook() {
             }
         }.map { it.toEvidence() }
         val sync = PremiumHookRules.showlySync(syncCandidates)
-        if (sync != null) {
-            logInfo("[SEARCH] Validated lifecycle sync method ${sync.owner}.${sync.method}.")
+        if (sync.value.isNotEmpty()) {
+            logInfo("[SEARCH] Lifecycle sync methods " + sync.value.joinToString {
+                "${it.owner}.${it.method}(${it.params.joinToString(",")})" } + ".")
         } else {
-            logInfo("[SEARCH] No unique validated lifecycle sync method " +
-                "(${syncCandidates.size} candidates); sync hook skipped.")
+            logInfo("[SEARCH] No lifecycle sync method (${syncCandidates.size} candidates); " +
+                "sync hook skipped.")
         }
+        sync.diagnostics.forEach { logInfo("[SEARCH] Sync candidate: $it") }
 
         cachePrefs.edit()
             .putStringSet(
                 KEY_PREMIUM_TARGETS,
-                premium?.let { setOf(PremiumHookRules.encodeTarget(it)) } ?: emptySet()
+                premium.value.map { PremiumHookRules.encodeTarget(it) }.toSet()
             )
             .putStringSet(
                 KEY_SYNC_TARGETS,
-                sync?.let { setOf(PremiumHookRules.encodeSync(it)) } ?: emptySet()
+                sync.value.map { PremiumHookRules.encodeSync(it) }.toSet()
             )
             .apply()
 
@@ -87,26 +93,29 @@ class ShowlyHook : BaseDynamicHook() {
         val syncValues = cachePrefs.getStringSet(KEY_SYNC_TARGETS, emptySet()) ?: emptySet()
 
         if (premiumValues.isNotEmpty()) {
-            val targets = PremiumHookRules.decodeTargets(premiumValues, maxTargets = 1)
+            val targets = PremiumHookRules.decodeTargets(
+                premiumValues, maxTargets = PremiumHookRules.MAX_PREMIUM_CLASSES)
             if (targets == null) {
-                logInfo("[WARN] Cached premium target failed validation; not hooking.")
+                logInfo("[WARN] Cached premium targets failed validation; not hooking.")
             } else {
-                installPremium(classLoader, targets.single())
+                targets.forEach { installPremium(classLoader, it) }
             }
         }
 
         if (syncValues.isNotEmpty()) {
-            val sync = syncValues.singleOrNull()?.let { PremiumHookRules.decodeSync(it) }
-            if (sync == null) {
-                logInfo("[WARN] Cached sync target failed validation; not hooking.")
+            val syncs = syncValues.map { PremiumHookRules.decodeSync(it) }
+            if (syncs.any { it == null }) {
+                logInfo("[WARN] Cached sync targets failed validation; not hooking.")
             } else {
-                installSync(classLoader, sync)
+                syncs.filterNotNull().forEach { installSync(classLoader, it) }
             }
         }
     }
 
     /** Resolve every listed method first; hook all of them or none. */
     private fun installPremium(classLoader: ClassLoader, target: PremiumHookRules.Target) {
+        val key = "premium:${target.owner}"
+        synchronized(installed) { if (key in installed) return }
         val methods = try {
             val clazz = classLoader.loadClass(target.owner)
             target.booleanMethods.map { name ->
@@ -122,25 +131,48 @@ class ShowlyHook : BaseDynamicHook() {
             return
         }
         if (hookAll(methods) { true }) {
-            logInfo("[SUCCESS] Validated premium state forced on ${methods.size} methods " +
+            synchronized(installed) { installed.add(key) }
+            logInfo("[SUCCESS] Premium state forced on ${methods.size} methods " +
                 "of ${target.owner}.")
         }
     }
 
     private fun installSync(classLoader: ClassLoader, sync: PremiumHookRules.SyncTarget) {
+        val key = "sync:${sync.owner}.${sync.method}(${sync.params.joinToString(",")})"
+        synchronized(installed) { if (key in installed) return }
         val method = try {
-            classLoader.loadClass(sync.owner).getDeclaredMethod(sync.method).also {
-                // onStart is void by contract; never return null from a
-                // primitive-returning namesake.
-                require(it.returnType == Void.TYPE) { "Sync method is not void" }
+            val paramTypes = sync.params.map { resolveType(classLoader, it) }.toTypedArray()
+            classLoader.loadClass(sync.owner).getDeclaredMethod(sync.method, *paramTypes).also {
+                // Never return null from a primitive-returning namesake.
+                require(!it.returnType.isPrimitive || it.returnType == Void.TYPE) {
+                    "Sync method return ${it.returnType.name} cannot be replaced with null"
+                }
             }
         } catch (t: Throwable) {
-            logError("[WARN] Sync method ${sync.owner}.${sync.method} did not resolve; not hooking.", t)
+            logError("[WARN] Sync method ${sync.owner}.${sync.method}" +
+                "(${sync.params.joinToString(",")}) did not resolve; not hooking.", t)
             return
         }
         if (hookAll(listOf(method)) { null }) {
+            synchronized(installed) { installed.add(key) }
             logInfo("[SUCCESS] Lifecycle sync execution neutralized for ${sync.owner}.")
         }
+    }
+
+    private fun resolveType(classLoader: ClassLoader, name: String): Class<*> = when (name) {
+        "boolean" -> Boolean::class.javaPrimitiveType!!
+        "byte" -> Byte::class.javaPrimitiveType!!
+        "char" -> Char::class.javaPrimitiveType!!
+        "short" -> Short::class.javaPrimitiveType!!
+        "int" -> Int::class.javaPrimitiveType!!
+        "long" -> Long::class.javaPrimitiveType!!
+        "float" -> Float::class.javaPrimitiveType!!
+        "double" -> Double::class.javaPrimitiveType!!
+        "void" -> Void.TYPE
+        else -> if (name.endsWith("[]")) {
+            java.lang.reflect.Array.newInstance(
+                resolveType(classLoader, name.removeSuffix("[]")), 0).javaClass
+        } else classLoader.loadClass(name)
     }
 
     /** All-or-none installation: a partial premium state is worse than none. */

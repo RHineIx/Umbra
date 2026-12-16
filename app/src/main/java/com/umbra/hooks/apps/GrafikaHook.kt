@@ -25,10 +25,15 @@ class GrafikaHook : BaseDynamicHook() {
     override val tag = "UMBRA-GRAFIKA"
     override val prefsCacheName = "umbra_grafika_cache"
     override val mayDeferInstallation = true
-    // v2: explicit validated method lists instead of bare class names,
-    // and an ambiguous Pairip match is recorded instead of first-picked;
-    // older caches are invalidated and rediscovered.
-    override val discoveryRulesVersion = 2
+    // v3: native/billing evidence stands independently again (v2's
+    // both-or-none left only Pairip hooked and Pro broken), and a
+    // one-sided or Pairip-only cache is partial, not sealed. Bumping
+    // invalidates the broken v2 cache on device and forces rediscovery.
+    override val discoveryRulesVersion = 3
+
+    // Rediscovery after a partial cache re-applies in the same process;
+    // never hook Pairip twice (premium owners are deduped separately).
+    @Volatile private var pairipInstalled = false
     override val successToastMessage = "Umbra: Grafika optimized & patched. Please restart."
 
     @Volatile private var isUiTweaked = false
@@ -42,6 +47,7 @@ class GrafikaHook : BaseDynamicHook() {
         private const val INTEGRITY_ACTIVITY = "com.grafika.app.integrity.AppIntegrityActivity"
         private const val KEY_PREMIUM_TARGETS = "grafika_premium_targets"
         private const val KEY_PAIRIP_TARGET = "grafika_pairip_target"
+        private const val KEY_PREMIUM_COMPLETE = "grafika_premium_complete"
     }
 
     // Hot reload lands in a process whose GrafikaApplication.onCreate
@@ -60,6 +66,14 @@ class GrafikaHook : BaseDynamicHook() {
         return cachePrefs.contains(KEY_PREMIUM_TARGETS)
     }
 
+    override fun isCacheComplete(cachePrefs: SharedPreferences): Boolean {
+        // Complete only when discovery found both premium evidences.
+        // A Pairip-only or one-sided cache is partial and rediscovery
+        // retries for the missing side instead of sealing it.
+        return cachePrefs.getBoolean(KEY_PREMIUM_COMPLETE, false) &&
+            cachePrefs.getStringSet(KEY_PREMIUM_TARGETS, emptySet()).orEmpty().isNotEmpty()
+    }
+
     override fun performSearchSynchronous(bridge: DexKitBridge, cachePrefs: SharedPreferences) {
         val nativeMethods = bridge.findMethod {
             matcher {
@@ -76,41 +90,44 @@ class GrafikaHook : BaseDynamicHook() {
             }
         }.map { it.toEvidence() }
 
-        // Both-or-none (see PremiumHookRules.grafikaPremium): a partial
-        // premium state can trip Grafika's native integrity comparison.
         val premium = PremiumHookRules.grafikaPremium(
             nativeMethods.map { it.toEvidence() }, nativeClasses, billingClasses
         )
-        if (premium != null) {
-            logInfo("[SEARCH] Validated premium classes " +
-                premium.joinToString { "${it.owner}(${it.booleanMethods.size})" } + ".")
+        if (premium.targets.isNotEmpty()) {
+            logInfo("[SEARCH] Premium classes " +
+                premium.targets.joinToString { "${it.owner}(${it.booleanMethods.size})" } +
+                " (native=${premium.nativeFound}, billing=${premium.billingFound}" +
+                (if (premium.complete) "" else ", partial") + ").")
         } else {
-            logInfo("[SEARCH] No unique validated premium pair " +
-                "(${nativeMethods.size} native candidates, " +
+            logInfo("[SEARCH] No premium class (${nativeMethods.size} native candidates, " +
                 "${billingClasses.size} billing candidates); premium hooks skipped.")
         }
+        premium.diagnostics.forEach { logInfo("[SEARCH] Premium candidate: $it") }
 
-        val pairip = PremiumHookRules.grafikaPairip(
-            bridge.findClass {
-                matcher {
-                    usingStrings("PAYWALL_INTENT")
-                }
-            }.map { it.name }
-        )
+        val pairipCandidates = bridge.findClass {
+            matcher {
+                usingStrings("PAYWALL_INTENT")
+            }
+        }.map { it.name }
+        val pairip = PremiumHookRules.grafikaPairip(pairipCandidates)
         when {
-            pairip.owner != null -> logInfo("[SEARCH] Validated Pairip LicenseClient: ${pairip.owner}")
-            pairip.ambiguous -> logInfo("[SEARCH] Ambiguous Pairip candidates; Pairip hook skipped.")
+            pairip.owner != null && pairip.ambiguous ->
+                logInfo("[SEARCH] ${pairipCandidates.distinct().size} Pairip candidates " +
+                    "${pairipCandidates.distinct().sorted()}; using ${pairip.owner} " +
+                    "(pre-v2 first-match behaviour).")
+            pairip.owner != null -> logInfo("[SEARCH] Pairip LicenseClient: ${pairip.owner}")
             else -> logInfo("[SEARCH] No Pairip candidate; known-name fallback will be tried.")
         }
 
         cachePrefs.edit()
             .putStringSet(
                 KEY_PREMIUM_TARGETS,
-                premium?.map { PremiumHookRules.encodeTarget(it) }?.toSet() ?: emptySet()
+                premium.targets.map { PremiumHookRules.encodeTarget(it) }.toSet()
             )
-            // "" records ambiguity (hook nothing); a missing value records
-            // "not found" and keeps the exact known-name fallback.
-            .putString(KEY_PAIRIP_TARGET, if (pairip.ambiguous) "" else pairip.owner)
+            .putBoolean(KEY_PREMIUM_COMPLETE, premium.complete)
+            // A missing value records "not found" and keeps the exact
+            // known-name fallback; ambiguity no longer records "".
+            .putString(KEY_PAIRIP_TARGET, pairip.owner)
             .apply()
 
         applyHooks(targetClassLoader, cachePrefs)
@@ -138,16 +155,14 @@ class GrafikaHook : BaseDynamicHook() {
             }
         }
 
-        when {
-            pairipClass == "" ->
-                logInfo("[WARN] Pairip match was ambiguous at discovery; not hooking.")
-            else -> installPairipHooks(
-                classLoader, pairipClass ?: "com.pairip.licensecheck.LicenseClient"
-            )
-        }
+        installPairipHooks(
+            classLoader,
+            pairipClass?.takeIf { it.isNotEmpty() } ?: "com.pairip.licensecheck.LicenseClient"
+        )
     }
 
     private fun installPairipHooks(classLoader: ClassLoader, pairipClass: String) {
+        if (pairipInstalled) return
         val selected: List<Method>
         try {
             val clazz = classLoader.loadClass(pairipClass)
@@ -167,7 +182,8 @@ class GrafikaHook : BaseDynamicHook() {
             }
             val chosen = PremiumHookRules.pairipMethods(evidence)
             if (chosen == null) {
-                logInfo("[WARN] Pairip methods in $pairipClass absent or implausibly many; not hooking.")
+                logInfo("[WARN] No Pairip license methods among ${declared.size} declared " +
+                    "methods of $pairipClass; not hooking.")
                 return
             }
             val chosenSet = chosen.toSet()
@@ -187,6 +203,7 @@ class GrafikaHook : BaseDynamicHook() {
                 pending.add(xposedModule.hook(method).intercept { replacement })
             }
             pending.forEach(::registerHook)
+            pairipInstalled = true
             logInfo("[SUCCESS] Pairip integrity checks neutralized (${selected.size} methods).")
         } catch (t: Throwable) {
             pending.asReversed().forEach { runCatching { it.unhook() } }
@@ -222,7 +239,7 @@ class GrafikaHook : BaseDynamicHook() {
             }
             pending.forEach(::registerHook)
             hookedPremiumOwners.addAll(targets.map { it.owner })
-            logInfo("[SUCCESS] Validated premium state forced on ${resolved.size} methods " +
+            logInfo("[SUCCESS] Premium state forced on ${resolved.size} methods " +
                 "across ${targets.size} classes.")
         } catch (t: Throwable) {
             pending.asReversed().forEach { runCatching { it.unhook() } }

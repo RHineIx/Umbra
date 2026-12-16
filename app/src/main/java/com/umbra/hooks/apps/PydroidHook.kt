@@ -22,9 +22,15 @@ class PydroidHook : BaseDynamicHook() {
     override val prefsCacheName = "umbra_pydroid_cache"
     override val successToastMessage = "Umbra: Pydroid Premium patched. Please restart."
 
-    // v2: one validated controller with an explicit method list instead
-    // of every NavigationView-method owner; older caches are invalidated.
-    override val discoveryRulesVersion = 2
+    // v3: every plausible controller again, as pre-v2 (v2 demanded
+    // exactly one controller with exactly one nav method and would
+    // have failed closed the same way Grafika/Showly did). Bumping
+    // invalidates any v2 cache and forces rediscovery.
+    override val discoveryRulesVersion = 3
+
+    // Rediscovery after a partial/negative retry re-applies in the same
+    // process; never hook the same controller twice.
+    private val installed = mutableSetOf<String>()
 
     companion object {
         private const val NAV_VIEW_CLASS = PremiumHookRules.NAV_VIEW_CLASS
@@ -36,6 +42,9 @@ class PydroidHook : BaseDynamicHook() {
         return cachePrefs.contains(KEY_HOOK_TARGETS)
     }
 
+    override fun isCacheComplete(cachePrefs: SharedPreferences): Boolean =
+        cachePrefs.getStringSet(KEY_HOOK_TARGETS, emptySet()).orEmpty().isNotEmpty()
+
     override fun performSearchSynchronous(bridge: DexKitBridge, cachePrefs: SharedPreferences) {
         val navMethods = bridge.findMethod {
             matcher { paramTypes(NAV_VIEW_CLASS); returnType("void") }
@@ -46,22 +55,21 @@ class PydroidHook : BaseDynamicHook() {
         val classes = navMethods.mapNotNull { it.declaredClass }
             .distinctBy { it.name }
             .map { it.toEvidence() }
-        val controller = PremiumHookRules.pydroidController(
+        val controllers = PremiumHookRules.pydroidControllers(
             navMethods.map { it.toEvidence() }, classes
         )
-        if (controller != null) {
-            logInfo("[SEARCH] Validated controller ${controller.owner} " +
-                "(nav=${controller.navMethod}, " +
-                "${controller.booleanMethods.size} boolean methods).")
+        if (controllers.value.isNotEmpty()) {
+            logInfo("[SEARCH] Controllers " + controllers.value.joinToString {
+                "${it.owner}(nav=${it.navMethods}, ${it.booleanMethods.size} boolean methods)" } + ".")
         } else {
-            logInfo("[SEARCH] No unique validated controller " +
-                "(${navMethods.size} NavigationView methods, " +
+            logInfo("[SEARCH] No controller (${navMethods.size} NavigationView methods, " +
                 "${classes.size} owners); controller hook skipped.")
         }
+        controllers.diagnostics.forEach { logInfo("[SEARCH] Controller candidate: $it") }
         cachePrefs.edit()
             .putStringSet(
                 KEY_HOOK_TARGETS,
-                controller?.let { setOf(PremiumHookRules.encodeController(it)) } ?: emptySet()
+                controllers.value.map { PremiumHookRules.encodeController(it) }.toSet()
             )
             .apply()
 
@@ -71,29 +79,30 @@ class PydroidHook : BaseDynamicHook() {
     override fun applyHooks(classLoader: ClassLoader, cachePrefs: SharedPreferences) {
         val cachedTargets = cachePrefs.getStringSet(KEY_HOOK_TARGETS, emptySet()) ?: emptySet()
         if (cachedTargets.isEmpty()) return
-        val controller = cachedTargets.singleOrNull()
-            ?.let { PremiumHookRules.decodeController(it) }
-        if (controller == null) {
-            logInfo("[WARN] Cached controller target failed validation; not hooking.")
+        val controllers = cachedTargets.map { PremiumHookRules.decodeController(it) }
+        if (controllers.any { it == null }) {
+            logInfo("[WARN] Cached controller targets failed validation; not hooking.")
             return
         }
-        hookMainControllerClass(classLoader, controller)
+        controllers.filterNotNull().forEach { hookMainControllerClass(classLoader, it) }
     }
 
-    /** Resolve the nav method and every boolean getter first; hook all or none. */
+    /** Resolve the nav methods and every boolean getter first; hook all or none. */
     private fun hookMainControllerClass(
         classLoader: ClassLoader,
         controller: PremiumHookRules.ControllerTarget,
     ) {
-        val navMethod: Method
+        synchronized(installed) { if (controller.owner in installed) return }
+        val navMethods: List<Method>
         val booleanMethods: List<Method>
         try {
             val clazz = classLoader.loadClass(controller.owner)
-            navMethod = clazz.getDeclaredMethod(
-                controller.navMethod, classLoader.loadClass(NAV_VIEW_CLASS)
-            ).also {
-                require(it.returnType == Void.TYPE && !Modifier.isStatic(it.modifiers) &&
-                    !Modifier.isAbstract(it.modifiers)) { "Unexpected nav method shape" }
+            val navViewClass = classLoader.loadClass(NAV_VIEW_CLASS)
+            navMethods = controller.navMethods.map { name ->
+                clazz.getDeclaredMethod(name, navViewClass).also {
+                    require(it.returnType == Void.TYPE &&
+                        !Modifier.isAbstract(it.modifiers)) { "Unexpected nav method shape" }
+                }
             }
             booleanMethods = controller.booleanMethods.map { name ->
                 clazz.getDeclaredMethod(name).also { method ->
@@ -110,11 +119,14 @@ class PydroidHook : BaseDynamicHook() {
 
         val pending = mutableListOf<XposedInterface.HookHandle>()
         try {
-            pending.add(xposedModule.hook(navMethod).intercept { null })
+            for (navMethod in navMethods) {
+                pending.add(xposedModule.hook(navMethod).intercept { null })
+            }
             for (method in booleanMethods) {
                 pending.add(xposedModule.hook(method).intercept { true })
             }
             pending.forEach(::registerHook)
+            synchronized(installed) { installed.add(controller.owner) }
             logInfo("[HOOK] Controller ${controller.owner} neutralized. " +
                 "Premium state forced on ${booleanMethods.size} flags.")
         } catch (t: Throwable) {
