@@ -1,0 +1,28 @@
+{
+  "configs": [
+    {
+      "apps": [
+        {
+          "packageName": "net.darktunnel.app"
+        }
+      ],
+      "downloadUrl": "Dark_Tunnel_Ad.json",
+      "name": "Dark Tunnel Ad",
+      "versionName": "1.0"
+    },
+    {
+      "apps": [
+        {
+          "packageName": "com.mahmoudzadah.glassifywidgets"
+        }
+      ],
+      "downloadUrl": "Glassify_Pro_config.json",
+      "name": "Glassify Pro",
+      "versionName": "1.0"
+    }
+  ],
+  "provider": {
+    "name": "Umbra Sources"
+  },
+  "schemaVersion": 1
+}

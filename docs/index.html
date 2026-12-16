@@ -53,7 +53,7 @@
   .gh-link{margin-left:auto;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:999px;color:var(--text);text-decoration:none;font-size:.92rem;font-weight:600;transition:border-color .2s var(--ease),background .2s var(--ease)}
   .gh-link:hover{border-color:#3f3f46;background:var(--surface)}
   .gh-link svg{width:17px;height:17px;fill:currentColor;flex:none}
-  @media(min-width:920px){.topnav{display:flex}.gh-link{margin-left:14px}}
+  @media(min-width:1080px){.topnav{display:flex}.gh-link{margin-left:14px}}
 
   /* Hero */
   .hero{padding:56px 0 44px;border-bottom:1px solid var(--line-soft);
@@ -144,6 +144,40 @@
   .limits p{color:var(--muted);margin:0;max-width:62ch}
   @media(min-width:760px){
     .limits{grid-template-columns:1fr 1fr;column-gap:44px}
+  }
+
+  /* Find method + Sources */
+  .mode-grid,.source-grid{display:grid;gap:12px;margin:24px 0}
+  .mode-card,.source-card{background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--radius);padding:20px}
+  .mode-card p,.source-card p{color:var(--muted)}
+  .mode-card p:last-child,.source-card p:last-child{margin-bottom:0}
+  .mode-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px}
+  .app-chip{display:inline-flex;align-items:center;min-height:40px;padding:8px 16px;border-radius:999px;background:#2e3442;border:1px solid #3b4356;color:#fff;font-weight:650}
+  .app-chip.plain{background:var(--surface-2);border-color:var(--line);color:var(--text)}
+  .lookup{margin-left:auto;color:var(--faint);font-size:.85rem}
+  .field-list{display:grid;gap:8px;margin:14px 0;padding:0;list-style:none;color:var(--muted)}
+  .field-list li{display:grid;grid-template-columns:118px 1fr;gap:12px}
+  .field-list b{color:var(--text);font-weight:650}
+  .example-rule{margin:24px 0;border:1px solid var(--line-soft);border-radius:var(--radius);background:#0d0d0f;padding:20px}
+  .example-rule h3{margin-bottom:10px}
+  .example-rule p{color:var(--muted)}
+  .example-rule pre{border:1px solid var(--line-soft);border-radius:14px;max-height:none;margin-top:14px}
+  .source-card{display:flex;flex-direction:column}
+  .source-card h3{font-size:1.2rem}
+  .source-meta{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+  .source-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:auto;padding-top:8px}
+  .source-actions .button{min-height:46px;padding:0 20px}
+  .catalog-box{margin:24px 0;border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--surface);padding:20px}
+  .catalog-url{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0}
+  .catalog-url code{flex:1 1 320px;padding:12px 14px;border-radius:12px;background:#0d0d0f}
+  @media(min-width:760px){
+    .mode-grid,.source-grid{grid-template-columns:1fr 1fr}
+    .mode-card.wide{grid-column:1/-1}
+  }
+  @media(max-width:560px){
+    .field-list li{grid-template-columns:1fr;gap:2px}
+    .lookup{margin-left:0}
+    .catalog-url .tool{flex:1 1 auto}
   }
 
   /* JSON example */
@@ -239,6 +273,7 @@
       <a href="#start">Quick start</a>
       <a href="#matching">Matching</a>
       <a href="#actions">Actions</a>
+      <a href="#sources">Sources</a>
       <a href="#json">JSON</a>
       <a href="#limits">Limits</a>
       <a href="#logs">Logs</a>
@@ -255,11 +290,11 @@
     <span class="app-icon"><img src="data:image/webp;base64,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" alt="Umbra app icon — a black interlaced knot" width="88" height="88"></span>
     <p class="eyebrow">Umbra · Custom hooks guide</p>
     <h1>Make a precise change. See what actually ran.</h1>
-    <p class="lead">Create method rules for apps in your LSPosed scope. This guide explains the editor, the JSON format, the runtime, DexKit searches, and the limits that matter when testing a hook.</p>
+    <p class="lead">Create method rules for apps in your LSPosed scope, or start from a ready-made Source. This guide explains every <strong>Find method</strong> button, the JSON format, DexKit searches, and the limits that matter when testing a hook.</p>
     <div class="hero-actions">
       <a class="button primary" href="#start">Start with a rule</a>
+      <a class="button ghost" href="#sources">Ready-made Sources</a>
       <a class="button ghost" href="https://github.com/RHineIx/Umbra/releases">Download APK</a>
-      <a class="button ghost" href="#json">JSON example</a>
     </div>
     <ul class="reqs" aria-label="Requirements">
       <li>Android 8.0+</li>
@@ -269,7 +304,7 @@
 
     <div class="status" aria-label="Current verification status">
       <div><strong>Prior target evidence</strong><span>Dark Tunnel 1.0.26 ad-call signatures were tested by the project owner.</span></div>
-      <div><strong>Implemented in runtime</strong><span>Exact matching, DexKit lookups, typed actions, and per-rule logs.</span></div>
+      <div><strong>Implemented in runtime</strong><span>Exact and DexKit lookups, constructors, conditions, trace mode, typed actions, Sources, and per-rule logs.</span></div>
       <div><strong>Still needs device tests</strong><span>Every DexKit mode, every action, and behavior across app updates.</span></div>
     </div>
   </div>
@@ -280,12 +315,13 @@
     <h2>Contents</h2>
     <ol>
       <li><a href="#start"><span class="n">01</span> Workflow</a></li>
-      <li><a href="#matching"><span class="n">02</span> Matching</a></li>
+      <li><a href="#matching"><span class="n">02</span> Find method</a></li>
       <li><a href="#actions"><span class="n">03</span> Actions</a></li>
-      <li><a href="#json"><span class="n">04</span> JSON format</a></li>
-      <li><a href="#limits"><span class="n">05</span> Limits</a></li>
-      <li><a href="#logs"><span class="n">06</span> Logs</a></li>
-      <li><a href="#faq"><span class="n">07</span> Questions</a></li>
+      <li><a href="#sources"><span class="n">04</span> Sources</a></li>
+      <li><a href="#json"><span class="n">05</span> JSON format</a></li>
+      <li><a href="#limits"><span class="n">06</span> Limits</a></li>
+      <li><a href="#logs"><span class="n">07</span> Logs</a></li>
+      <li><a href="#faq"><span class="n">08</span> Questions</a></li>
     </ol>
   </nav>
 
@@ -329,54 +365,120 @@
     </section>
 
     <section id="matching">
-      <p class="sec-label">02 · Discovery</p>
-      <h2>Find the right method</h2>
-      <p class="intro">Choose the narrowest lookup that fits your evidence. Exact matching does not run DexKit unless you also specify opcodes.</p>
-
-      <dl class="rows wide">
-        <div>
-          <dt>Class &amp; name</dt>
-          <dd>Loads the named class and examines its declared and inherited methods; the nearest declaration shadows an inherited overload. With opcode filtering, DexKit is used instead.</dd>
-          <dd><span class="best"><b>Best when</b> you have a stable class and method signature.</span></dd>
-        </div>
-        <div>
-          <dt>DexKit text</dt>
-          <dd>Searches methods that reference the supplied string, then applies the other filters.</dd>
-          <dd><span class="best"><b>Best when</b> a distinctive literal survives obfuscation.</span></dd>
-        </div>
-        <div>
-          <dt>Class → method</dt>
-          <dd>Uses DexKit to search methods in the named class that reference the supplied string.</dd>
-          <dd><span class="best"><b>Best when</b> you know the class and a string used in one of its methods.</span></dd>
-        </div>
-        <div>
-          <dt>DexKit signature</dt>
-          <dd>Searches by the complete ordered parameter types and return type, without requiring the class or method name.</dd>
-          <dd><span class="best"><b>Best when</b> names are obfuscated but the signature remains stable. Start with <code>UNIQUE</code>.</span></dd>
-        </div>
-        <div>
-          <dt>Exact → class text → text → signature</dt>
-          <dd>Tries the named method, then the supplied text inside that class, then that text anywhere in the APK, then the full signature. Each step applies the same filters and advances if selection is empty.</dd>
-          <dd><span class="best"><b>Best when</b> you have all three forms of evidence and want a fallback after an app update.</span></dd>
-        </div>
-      </dl>
+      <p class="sec-label">02 · Rule editor</p>
+      <h2>Find method, button by button</h2>
+      <p class="intro">The editor first asks what kind of target you want, then how Umbra should find it. Choose the narrowest button that fits the evidence you actually have; add filters only when they remove real ambiguity.</p>
 
       <div class="cols">
         <div>
-          <h3>Optional filters</h3>
-          <p>Return type, parameter count, parameter types, access flags, and opcodes can narrow a result. Full signature compares the complete ordered parameter list. Consecutive types look for an ordered run within that list.</p>
+          <h3><span class="app-chip">Method</span></h3>
+          <p style="margin-top:12px">Hooks a named or discovered method. All actions are available, subject to the return type. In JSON this is <code>"targetKind":"METHOD"</code> (the default in older files).</p>
         </div>
         <div>
-          <h3>Selection</h3>
-          <p><code>UNIQUE</code> requires exactly one match. <code>FIRST</code>, <code>LAST</code>, <code>ALL</code>, and <code>INDEX</code> select from results sorted by signature. Indexes start at 0; their meaning can change after an app update.</p>
+          <h3><span class="app-chip plain">Constructor</span></h3>
+          <p style="margin-top:12px">Hooks object creation instead. There is no method-name field. A constructor cannot be skipped or replaced, so only <code>FIELDS</code>, <code>ARGUMENTS</code>, and <code>BEFORE</code> are allowed. In JSON: <code>"targetKind":"CONSTRUCTOR"</code>.</p>
         </div>
       </div>
 
-      <p class="note" style="margin-top:26px">Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, and <code>V</code>. For exact rules, specifying every parameter is usually safer than matching by method name alone.</p>
-      <p class="note">For the Dark Tunnel banner-space rule, choose <code>SIGNATURE</code> with return type <code>V</code> and the complete ordered parameter list when its obfuscated class name changes. Version 3.11.1 accepts <code>*</code> for an unknown parameter type in that list, while preserving its position. Choose <code>AUTO</code> only when you also have an exact class and method plus a distinctive text literal. In JSON these modes use <code>"lookup":"SIGNATURE"</code> or <code>"lookup":"AUTO"</code> while keeping the schema version at 1.</p>
+      <div class="mode-grid">
+        <article class="mode-card">
+          <div class="mode-head"><span class="app-chip">Class &amp; name</span><span class="lookup">JSON <code>"lookup":"EXACT"</code></span></div>
+          <ul class="field-list">
+            <li><b>Required</b><span><strong>Class name or descriptor</strong>; plus <strong>Method name</strong> for a Method target.</span></li>
+            <li><b>Choose when</b><span>You know the class and method name, even if the class name is obfuscated but currently known.</span></li>
+          </ul>
+          <p>Umbra loads the class and checks declared and inherited methods; the nearest declaration shadows an inherited overload. It does not need DexKit unless you also add opcodes.</p>
+        </article>
+
+        <article class="mode-card">
+          <div class="mode-head"><span class="app-chip plain">DexKit text</span><span class="lookup">JSON <code>"lookup":"TEXT"</code></span></div>
+          <ul class="field-list">
+            <li><b>Required</b><span><strong>Text in method</strong> — a string literal referenced by the target.</span></li>
+            <li><b>Choose when</b><span>Names are obfuscated, but a distinctive message, key, or label inside the method survives updates.</span></li>
+          </ul>
+          <p>DexKit searches the whole APK for methods using that text, then Umbra applies your other filters and selection.</p>
+        </article>
+
+        <article class="mode-card">
+          <div class="mode-head"><span class="app-chip plain">Class → method</span><span class="lookup">JSON <code>"lookup":"CLASS_FIRST"</code></span></div>
+          <ul class="field-list">
+            <li><b>Required</b><span><strong>Class name or descriptor</strong> and <strong>Text in method</strong>.</span></li>
+            <li><b>Choose when</b><span>You know the containing class, but not which of its methods you need.</span></li>
+          </ul>
+          <p>Like DexKit text, but restricted to the named class — usually far fewer false matches.</p>
+        </article>
+
+        <article class="mode-card">
+          <div class="mode-head"><span class="app-chip plain">DexKit signature</span><span class="lookup">JSON <code>"lookup":"SIGNATURE"</code></span></div>
+          <ul class="field-list">
+            <li><b>Required</b><span><strong>Return type</strong> and the complete ordered <strong>Parameter types</strong>, one per line. For no parameters, leave the list empty and set parameter count to <code>0</code>.</span></li>
+            <li><b>Choose when</b><span>Class and method names change, but the signature is distinctive and stable.</span></li>
+          </ul>
+          <p>Use <code>*</code> for one unknown parameter type at a fixed position. Start with <strong>Unique match</strong>; a common signature can match many methods.</p>
+        </article>
+
+        <article class="mode-card wide">
+          <div class="mode-head"><span class="app-chip plain">Exact → class text → text → signature</span><span class="lookup">JSON <code>"lookup":"AUTO"</code></span></div>
+          <ul class="field-list">
+            <li><b>Required</b><span>Everything: class, method name for a Method target, text in method, return type, and the complete parameter list.</span></li>
+            <li><b>Choose when</b><span>You have all three kinds of evidence and want fallbacks if an app update breaks the exact name.</span></li>
+          </ul>
+          <p>Umbra tries the exact target first (including inherited methods), then the text inside that class, then the text anywhere in the APK, then the full signature. The first step with a selected match wins; the same filters apply at every step.</p>
+        </article>
+      </div>
+
+      <div class="example-rule">
+        <h3>Example from the editor</h3>
+        <p>Rule <strong>Pro user</strong> uses <strong>Method</strong> + <strong>Class &amp; name</strong>. The class field accepts the JVM descriptor <code>Ljz4;</code>, the method is <code>isProUser</code>, and Advanced matching sets return type <code>Z</code> (boolean). That return type is what makes the <code>TRUE</code> action valid.</p>
+        <pre><code>{
+  "name": "Pro user",
+  "lookup": "EXACT",
+  "targetKind": "METHOD",
+  "owner": "Ljz4;",
+  "method": "isProUser",
+  "returnType": "Z",
+  "selection": "UNIQUE",
+  "action": "TRUE"
+}</code></pre>
+        <p style="margin-top:14px">Types accept Java names such as <code>java.lang.String</code> and JVM descriptors such as <code>Ljava/lang/String;</code>, <code>I</code>, <code>Z</code>, and <code>V</code>. Short obfuscated owners such as <code>Ljz4;</code> are version-sensitive: recheck them after the target app updates.</p>
+      </div>
+
+      <h3 style="margin-top:34px">Advanced matching</h3>
+      <p class="intro">Tap <strong>Advanced matching</strong> to narrow the result. For <strong>DexKit signature</strong> and the AUTO button, the return type and full parameter list are shown automatically because they are required.</p>
+      <dl class="rows">
+        <div><dt>Return type</dt><dd>Optional for Exact, DexKit text, and Class → method; required for Signature and AUTO. It also limits which actions the editor offers — for example <code>Z</code> allows <code>TRUE</code>/<code>FALSE</code>, while <code>V</code> allows <code>SKIP</code>.</dd></div>
+        <div><dt>Access flags</dt><dd>Chips for <code>public</code>, <code>protected</code>, <code>private</code>, <code>static</code>, and <code>final</code>. Choose at most one visibility; combine it with <code>static</code> or <code>final</code> only when you know them.</dd></div>
+        <div><dt>Parameter types</dt><dd>Turn on <strong>Match parameter types</strong>, then enter one type per line. <strong>Full signature</strong> compares the complete ordered list. <strong>Consecutive types</strong> looks for that ordered run inside a longer list. Signature and AUTO always use the full list.</dd></div>
+        <div><dt>Parameter count</dt><dd>Optional count filter. It must agree with the parameter list: equal for a full signature, at least the listed run for consecutive types. Use <code>0</code> to say “no parameters”.</dd></div>
+        <div><dt>Opcodes</dt><dd>Optional Dalvik opcode names or decimal codes, one per line. Umbra checks that they are present, not their sequence. Adding opcodes to an Exact rule switches that search to DexKit.</dd></div>
+      </dl>
+
+      <h3 style="margin-top:34px">Match selection</h3>
+      <p class="intro">After matching and filtering, <strong>Match selection</strong> decides how many results may be installed. Results are sorted by signature.</p>
+      <dl class="rows">
+        <div><dt>Unique match</dt><dd><code>"selection":"UNIQUE"</code> — install only when exactly one method remains. This is the safest default and the best first test.</dd></div>
+        <div><dt>First / Last</dt><dd><code>FIRST</code> or <code>LAST</code> — install one end of the sorted results. Useful only when that order is meaningful and stable.</dd></div>
+        <div><dt>All</dt><dd><code>ALL</code> — install every selected match (capped; see Limits). Use only when every match should really change.</dd></div>
+        <div><dt>By index</dt><dd><code>INDEX</code> plus <strong>Index (starts at 0)</strong>. The meaning of an index can change after an app update, so prefer a narrower matcher.</dd></div>
+      </dl>
+
+      <h3 style="margin-top:34px">Before you save</h3>
+      <div class="cols">
+        <div>
+          <h3>Browse</h3>
+          <p>Search the installed target APK by method or class text. Tapping a result fills in the class, method (for methods), Method/Constructor choice, and switches the rule to <strong>Class &amp; name</strong>.</p>
+        </div>
+        <div>
+          <h3>Try rule</h3>
+          <p>Previews the rule against the chosen <strong>Test in</strong> app: each search step, matched methods, and the final selection. It scans the APK only — it does not install or execute a hook.</p>
+        </div>
+      </div>
+      <div class="callout">
+        <p><strong>Save rule</strong> validates the rule and returns it to the configuration draft. Saving a rule is not the same as enabling the configuration: review the whole configuration, save and enable it, approve LSPosed scope if asked, then force stop and reopen the target app.</p>
+      </div>
 
       <div class="callout warn">
-        <p><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method can leave an entire screen blank. Start with a reversible argument or return value change, and test one rule at a time.</p>
+        <p><strong>Compose and other UI methods need special care.</strong> A void return type does not make a method safe to skip. Skipping a Compose drawing method can leave an entire screen blank. Start with a reversible argument or return-value change, and test one rule at a time.</p>
       </div>
     </section>
 
@@ -389,19 +491,67 @@
         <div><dt><code>NULL</code></dt><dd>Returns null from a reference-returning method.</dd></div>
         <div><dt><code>TRUE</code> / <code>FALSE</code></dt><dd>Returns a primitive boolean.</dd></div>
         <div><dt><code>INT</code> / <code>LONG</code></dt><dd>Returns a primitive integer or long. Put the numeric value in <code>value</code>.</dd></div>
+        <div><dt><code>FLOAT</code> / <code>DOUBLE</code></dt><dd>Returns a primitive float or double from <code>value</code>, for methods returning <code>F</code>/<code>Float</code> or <code>D</code>/<code>Double</code>.</dd></div>
+        <div><dt><code>BYTE</code> / <code>SHORT</code> / <code>CHAR</code></dt><dd>Returns a byte (-128..127), a short, or a single character from <code>value</code>, matching <code>B</code>, <code>S</code>, or <code>C</code> return types (or their wrappers).</dd></div>
         <div><dt><code>TEXT</code></dt><dd>Returns the text in <code>value</code> when the method’s return type accepts a String.</dd></div>
-        <div><dt><code>FIELDS</code></dt><dd>Sets non-final static boolean fields on the method’s declaring class, then calls the original method. Use lines such as <code>enabled=true</code>.</dd></div>
+        <div><dt><code>FIELDS</code></dt><dd>Sets non-final static or instance fields, then calls the original. Use one <code>name=value</code> per line, such as <code>enabled=true</code>; values may be booleans, numbers, quoted text, or null. Instance fields need an instance method or constructor.</dd></div>
         <div><dt><code>ARGUMENTS</code></dt><dd>Replaces indexed arguments, then calls the original method. Use a JSON object in <code>value</code>, for example <code>{"0":"Example text"}</code>.</dd></div>
         <div><dt><code>BEFORE</code></dt><dd>Changes indexed arguments before calling the original method. The value format is the same as <code>ARGUMENTS</code>.</dd></div>
         <div><dt><code>AFTER</code></dt><dd>Calls the original method, then replaces its result with a compatible JSON value. For an object, use a constructor specification such as <code>{"class":"android.util.Size","args":[0,0]}</code>. Constructor arguments support simple JSON values.</dd></div>
       </dl>
 
-      <p class="note"><code>ARGUMENTS</code> supports simple JSON values compatible with the parameter type: booleans, supported numeric primitives and wrappers, one-character strings for <code>char</code>, strings, and null for references. Nested objects and arrays are not supported. The change applies to <em>every call</em> of the matched method; there is currently no condition such as “only when the old text equals X.”</p>
-      <p class="note">Each method is claimed by the first installed rule in its target process. A later rule targeting the same method is skipped and logged as a duplicate.</p>
+      <p class="note"><code>ARGUMENTS</code> and <code>BEFORE</code> support simple JSON values compatible with the parameter type: booleans, supported numeric primitives and wrappers, one-character strings for <code>char</code>, strings, and null for references. Nested objects and arrays are not supported. <code>BEFORE</code> is the editor’s current label; <code>ARGUMENTS</code> remains valid in imported JSON.</p>
+      <p class="note"><strong>Condition (optional)</strong> limits any action to calls where one argument equals a simple value, for example <code>{"index":0,"equals":true}</code>. The index is zero-based; when the condition does not match, the original method or constructor runs unchanged. In JSON this is the rule’s <code>condition</code> string.</p>
+      <p class="note"><strong>Trace calls</strong> (<code>"trace":true</code>) logs every hit with short argument summaries. It is a discovery aid: turn it off after testing. A rule can also be kept in a configuration without installing it by setting <code>"enabled":false</code>.</p>
+      <p class="note">Constructor rules support only <code>FIELDS</code>, <code>ARGUMENTS</code>, and <code>BEFORE</code>. Each method or constructor is claimed by the first installed rule in its target process; a later rule targeting the same executable is skipped and logged as a duplicate.</p>
+    </section>
+
+    <section id="sources">
+      <p class="sec-label">04 · Ready-made configurations</p>
+      <h2>Sources</h2>
+      <p class="intro">Start from a prepared configuration instead of a blank rule. Add the Umbra catalog once in the app, or download a JSON file and import it directly. Either way, importing opens a draft for review — nothing is enabled automatically.</p>
+
+      <div class="source-grid">
+        <article class="source-card">
+          <h3>Dark Tunnel Ad</h3>
+          <div class="source-meta">
+            <span class="tag">net.darktunnel.app</span>
+            <span class="tag">6 rules</span>
+            <span class="tag">Umbra JSON · schema 1</span>
+          </div>
+          <p>Five exact <code>SKIP</code> rules for banner, interstitial, app-open, and native ad loading, plus a signature rule with <code>*</code> placeholders that removes the banner layout space without depending on an obfuscated class name. Every rule requires a unique match.</p>
+          <div class="source-actions">
+            <a class="button primary" href="sources/Dark_Tunnel_Ad.json" download>Download JSON</a>
+          </div>
+        </article>
+
+        <article class="source-card">
+          <h3>Glassify Pro</h3>
+          <div class="source-meta">
+            <span class="tag">com.mahmoudzadah.glassifywidgets</span>
+            <span class="tag">6 rules</span>
+            <span class="tag">Umbra JSON · schema 1</span>
+          </div>
+          <p>Six exact <code>TRUE</code> rules on <code>Ljz4;</code> — including <code>isProUser</code> returning <code>Z</code>, the example above. Because <code>Ljz4;</code> is an obfuscated class name, treat this source as version-sensitive and recheck it after Glassify updates.</p>
+          <div class="source-actions">
+            <a class="button primary" href="sources/Glassify_Pro_config.json" download>Download JSON</a>
+          </div>
+        </article>
+      </div>
+
+      <div class="catalog-box">
+        <h3>Add the catalog in Umbra</h3>
+        <p class="note" style="margin-top:8px">Open <strong>Custom hooks</strong> → <strong>Sources</strong>, paste this HTTPS catalog URL, tap <strong>Load catalog</strong>, open <strong>Entries</strong>, then <strong>Import configuration</strong> on the entry you want.</p>
+        <div class="catalog-url">
+          <code id="catalog-url">https://rhineix.github.io/Umbra/sources/catalog.json</code>
+          <button class="tool primary" type="button" id="copy-catalog">Copy catalog URL</button>
+        </div>
+        <p class="note">Catalogs are fetched only when you ask. Importing opens a draft: check the package, rules, and target app version, use <strong>Try rule</strong> where needed, then save and enable it yourself and restart the target app. Prefer a file? Download a JSON above and use <strong>Import JSON</strong> in the Library instead.</p>
+      </div>
     </section>
 
     <section id="json">
-      <p class="sec-label">04 · Portable format</p>
+      <p class="sec-label">05 · Portable format</p>
       <h2>Preview a complete configuration</h2>
       <p class="intro">This six-rule Umbra configuration targets the ad-loading methods identified in Dark Tunnel 1.0.26. The final rule uses an obfuscated class and is especially version-sensitive. Import it as a draft, review every rule, and test it only against the intended build.</p>
       <p><a href="examples/dark-tunnel-adaptive.json" download>Download the adaptive Dark Tunnel configuration</a> for Umbra 3.11.1 or newer. Its banner-space rule matches stable parameter positions with <code>*</code> for obfuscated types and requires one unique result. Future app updates still need preview and runtime verification.</p>
@@ -544,28 +694,33 @@
       <dl class="rows">
         <div><dt><code>format</code>, <code>schemaVersion</code></dt><dd>Must be <code>umbra.hooks</code> and <code>1</code>.</dd></div>
         <div><dt><code>packages</code></dt><dd>One or more target package names. A configuration can be shared across compatible variants.</dd></div>
-        <div><dt><code>lookup</code>, <code>owner</code>, <code>method</code>, <code>needle</code></dt><dd>Lookup mode and its required class, method, or search string.</dd></div>
+        <div><dt><code>mainProcessOnly</code></dt><dd>Optional, default <code>false</code>. When <code>true</code>, the configuration installs only in the target app’s main process, not its secondary processes.</dd></div>
+        <div><dt><code>lookup</code>, <code>owner</code>, <code>method</code>, <code>needle</code></dt><dd>Lookup mode (<code>EXACT</code>, <code>TEXT</code>, <code>CLASS_FIRST</code>, <code>SIGNATURE</code>, or <code>AUTO</code>) and its required class, method, or search string.</dd></div>
+        <div><dt><code>targetKind</code></dt><dd><code>METHOD</code> (default) or <code>CONSTRUCTOR</code>. Constructor rules ignore the method name and allow only field and argument actions.</dd></div>
         <div><dt><code>parameters</code>, <code>matchParameters</code>, <code>consecutive</code>, <code>count</code></dt><dd>Optional method signature filters. Parameter types are newline-separated inside the JSON string.</dd></div>
         <div><dt><code>returnType</code>, <code>flags</code>, <code>opcodes</code></dt><dd>Optional return, access, and Dex opcode filters. Opcode names or decimal codes are checked for presence, not sequence.</dd></div>
         <div><dt><code>selection</code>, <code>index</code></dt><dd>Choose matching methods; <code>index</code> is used only for <code>INDEX</code>.</dd></div>
-        <div><dt><code>action</code>, <code>value</code></dt><dd>The behavior to install and any value it needs.</dd></div>
+        <div><dt><code>action</code>, <code>value</code></dt><dd>The behavior to install and any value it needs, including the typed returns <code>FLOAT</code>, <code>DOUBLE</code>, <code>BYTE</code>, <code>SHORT</code>, and <code>CHAR</code>.</dd></div>
+        <div><dt><code>enabled</code></dt><dd>Optional per rule, default <code>true</code>. A disabled rule stays in the configuration but is skipped at install time.</dd></div>
+        <div><dt><code>condition</code></dt><dd>Optional string containing a JSON object such as <code>{"index":0,"equals":true}</code>. The action runs only when that argument equals the given simple value.</dd></div>
+        <div><dt><code>trace</code></dt><dd>Optional, default <code>false</code>. When <code>true</code>, every hit is logged with short argument summaries for discovery.</dd></div>
       </dl>
 
-      <p class="note">Use <strong>Import JSON</strong> in the library. Import opens a draft for review and does not enable it automatically. You can also export a saved configuration from its menu. The <strong>Sources</strong> tab optionally loads HTTPS catalogs on request; no catalog is required for local JSON files.</p>
+      <p class="note">Older schema-1 files without <code>enabled</code>, <code>targetKind</code>, <code>condition</code>, <code>trace</code>, or <code>mainProcessOnly</code> still import with the defaults above. Use <strong>Import JSON</strong> in the Library, or add the catalog from <a href="#sources">Sources</a>; both open a draft for review and never enable a configuration automatically. You can also export a saved configuration from its menu.</p>
     </section>
 
     <section id="limits">
-      <p class="sec-label">05 · Boundaries</p>
+      <p class="sec-label">06 · Boundaries</p>
       <h2>Know the limits before testing</h2>
 
       <div class="limits">
         <div>
           <h3>Supported target surface</h3>
-          <p>The runtime hooks Java methods found through reflection or DexKit. Constructors, abstract methods, and native methods are not installed. An exact class search also examines inherited methods, with the nearest declaration shadowing an inherited overload; <code>FIELDS</code> resolves static boolean fields through the same hierarchy.</p>
+          <p>The runtime hooks Java methods and constructors found through reflection or DexKit. Constructors support only <code>FIELDS</code>, <code>ARGUMENTS</code>, and <code>BEFORE</code> — they cannot be skipped or replaced. An exact class search also examines inherited methods, with the nearest declaration shadowing an inherited overload; <code>FIELDS</code> resolves static and instance fields through the same hierarchy.</p>
         </div>
         <div>
           <h3>No direct view injection</h3>
-          <p>The current action set changes method results, arguments, or static boolean fields. It does not directly recolor a Compose component, insert a new button, or patch an XML layout. Such effects need a compatible target method and, in some cases, a new runtime action.</p>
+          <p>The current action set changes method results, arguments, or fields, optionally only when a <code>condition</code> matches. It does not directly recolor a Compose component, insert a new button, or patch an XML layout. Such effects need a compatible target method and, in some cases, a new runtime action.</p>
         </div>
         <div>
           <h3>Bounded documents</h3>
@@ -573,7 +728,7 @@
         </div>
         <div>
           <h3>Search and version changes</h3>
-          <p>DexKit searches are capped at 512 raw method results; <code>ALL</code> accepts at most 128 matches. Resolved methods are cached for the APK files and rule definition, one slot per configuration and rule position, and only after every selected method installed; a cache miss or invalid entry triggers a new search. Obfuscated names and match indexes can change after updates. A cache write failure is reported in LSP Logs.</p>
+          <p>DexKit searches are capped at 8192 raw results and 512 filtered matches; <code>ALL</code> accepts at most 128 matches. Resolved methods are cached for the APK files and rule definition, one slot per configuration and rule position, and only after every selected method installed; a cache miss or invalid entry triggers a new search. Obfuscated names and match indexes can change after updates. A cache write failure is reported in LSP Logs.</p>
         </div>
       </div>
 
@@ -583,9 +738,9 @@
     </section>
 
     <section id="logs">
-      <p class="sec-label">06 · Verification</p>
+      <p class="sec-label">07 · Verification</p>
       <h2>Read the runtime evidence</h2>
-      <p class="intro">Enable <strong>LSP Logs</strong> in Umbra, restart the target, and filter the LSPosed module log by <code>Umbra-CustomHooks</code>. The runtime logs rule names and method signatures, not argument values, return values, or the imported JSON document.</p>
+      <p class="intro">Enable <strong>LSP Logs</strong> in Umbra, restart the target, and filter the LSPosed module log by <code>Umbra-CustomHooks</code>. By default the runtime logs rule names and method signatures, not argument values, return values, or the imported JSON document. The exception is a rule with <strong>Trace calls</strong> on, which logs short argument summaries for every hit — turn it off after discovery.</p>
       <p>Use <strong>Try rule</strong> in the rule editor to scan an installed target APK before saving. The preview reports each search step and selected method descriptors. It does not install or execute a hook; verify behavior after enabling the configuration and restarting the target.</p>
 
       <dl class="rows">
@@ -600,7 +755,7 @@
     </section>
 
     <section id="faq">
-      <p class="sec-label">07 · Common questions</p>
+      <p class="sec-label">08 · Common questions</p>
       <h2>When something does not work</h2>
 
       <div class="faq">
@@ -685,6 +840,36 @@
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   });
+
+  var catalogBtn = document.getElementById('copy-catalog');
+  var catalogUrl = document.getElementById('catalog-url');
+  if (catalogBtn && catalogUrl) {
+    catalogBtn.addEventListener('click', function () {
+      var text = catalogUrl.textContent.trim();
+      var done = function () {
+        catalogBtn.textContent = 'Copied';
+        catalogBtn.classList.remove('copied');
+        void catalogBtn.offsetWidth;
+        catalogBtn.classList.add('copied');
+        setTimeout(function () { catalogBtn.textContent = 'Copy catalog URL'; }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopyText(text); done(); });
+      } else { fallbackCopyText(text); done(); }
+    });
+  }
+
+  function fallbackCopyText(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
 
   // Highlight the current section in the desktop nav.
   var links = Array.prototype.slice.call(document.querySelectorAll('.topnav a'));
