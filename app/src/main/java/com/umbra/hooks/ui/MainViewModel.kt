@@ -89,7 +89,12 @@ class MainViewModel : ViewModel() {
         }
 
         _uiState.update {
-            it.copy(isServiceActive = true, isScopeChecking = true,
+            // A resume with the same service refreshes scope in the
+            // background; showing Checking again would flash over the
+            // already-known membership. Only a new service or a scope we
+            // have never read counts as checking.
+            it.copy(isServiceActive = true,
+                isScopeChecking = scopeCheckingOnConnect(changed, it.scopePackages),
                 savingLogs = !changed && it.savingLogs, logSaveFailed = !changed && it.logSaveFailed,
                 scopePackages = if (changed) null else it.scopePackages)
         }
@@ -128,3 +133,7 @@ class MainViewModel : ViewModel() {
         }
     }
 }
+
+/** True only when there is no trustworthy scope to keep showing. */
+internal fun scopeCheckingOnConnect(serviceChanged: Boolean, knownPackages: Set<String>?): Boolean =
+    serviceChanged || knownPackages == null

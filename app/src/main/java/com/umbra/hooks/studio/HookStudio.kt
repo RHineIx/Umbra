@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -81,7 +82,7 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, multi
 @Composable
 internal fun Confirm(title: String, body: String, action: String, close: () -> Unit, accept: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = { Text(body) },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.action_cancel)) } },
         confirmButton = { TextButton(onClick = accept) { Text(action) } })
 }
 
@@ -93,14 +94,23 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
     val rule = model.rule
     var scopePicker by rememberSaveable { mutableStateOf(false) }
     var discard by rememberSaveable { mutableStateOf(false) }
+    // The config editor debounces draft persistence; it registers a flush
+    // here so Back judges (and can discard) the text actually on screen,
+    // not a draft that is still waiting out the debounce.
+    val draftFlush = remember { mutableStateOf<(() -> Unit)?>(null) }
     val back = {
+        if (model.rule == null && model.draft != null) draftFlush.value?.invoke()
+        val currentRule = model.rule
+        val currentConfig = model.draft
         when {
             model.busy -> Unit
-            rule != null -> {
-                if (rule == (config?.rules?.getOrNull(model.ruleIndex) ?: HookRule())) model.rule = null
+            currentRule != null -> {
+                if (currentRule == (currentConfig?.rules?.getOrNull(model.ruleIndex) ?: HookRule()))
+                    model.rule = null
                 else discard = true
             }
-            config != null -> if (config == model.original) model.closeDraft() else discard = true
+            currentConfig != null ->
+                if (currentConfig == model.original) model.closeDraft() else discard = true
             else -> close()
         }
     }
@@ -118,22 +128,22 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
             Column {
                 TopAppBar(
                     title = {
-                        Text(when {
-                            rule != null -> if (model.ruleIndex < 0) "New rule" else "Edit rule"
-                            config != null -> if (model.configs.any { it.id == config.id }) "Edit configuration" else "New configuration"
-                            else -> "Custom hooks"
-                        }, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(stringResource(when {
+                            rule != null -> if (model.ruleIndex < 0) R.string.studio_new_rule else R.string.studio_edit_rule
+                            config != null -> if (model.configs.any { it.id == config.id }) R.string.studio_edit_configuration else R.string.studio_new_configuration
+                            else -> R.string.studio_custom_hooks
+                        }), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     },
                     navigationIcon = {
                         IconButton(onClick = back, enabled = !model.busy) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), "Back")
+                            Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.action_back))
                         }
                     },
                     actions = {
                         if (config == null) TextButton(enabled = model.loaded && !model.busy, onClick = {
                             scopePicker = true
                             model.readPackages()
-                        }) { IconLabel(R.drawable.tb_apps, "App scope") }
+                        }) { IconLabel(R.drawable.tb_apps, stringResource(R.string.studio_app_scope)) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 )
@@ -153,7 +163,7 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
                     (slideOutHorizontally(tween(180)) { if (forward) -it / 6 else it / 6 } + fadeOut(tween(150)))
             }, label = "Hook editor navigation") { currentPage ->
                 when {
-                    !model.loaded && !model.busy -> TextButton(onClick = model::load) { Text("Retry loading library") }
+                    !model.loaded && !model.busy -> TextButton(onClick = model::load) { Text(stringResource(R.string.studio_retry_loading)) }
                     !model.loaded -> Unit
                     currentPage == 2 -> model.rule?.let { currentRule ->
                         model.draft?.let { currentConfig ->
@@ -165,14 +175,16 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
                             }
                         }
                     }
-                    currentPage == 1 -> model.draft?.let { ConfigEditor(model, it) }
+                    currentPage == 1 -> model.draft?.let { ConfigEditor(model, it) { flush -> draftFlush.value = flush } }
                     else -> pages.SaveableStateProvider("library") { LibraryPage(model) }
                 }
             }
         }
     }
     if (scopePicker) ScopePicker(model) { scopePicker = false }
-    if (discard) Confirm("Discard changes?", "Your last saved version will be kept.", "Discard", { discard = false }) {
+    if (discard) Confirm(stringResource(R.string.studio_discard_title),
+        stringResource(R.string.studio_discard_body), stringResource(R.string.studio_discard),
+        { discard = false }) {
         discard = false
         if (model.rule != null) model.rule = null else model.closeDraft()
     }
@@ -180,9 +192,9 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
 
 
 @Composable
-private fun CapsuleTabs(tabs: List<String>, selected: String, select: (String) -> Unit) {
+private fun CapsuleTabs(tabs: List<Pair<String, String>>, selected: String, select: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val index = tabs.indexOf(selected).coerceAtLeast(0)
+    val index = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val slide by animateFloatAsState(index.toFloat(), tween(340, easing = FastOutSlowInEasing), label = "Tab capsule")
     Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         shape = RoundedCornerShape(50), color = colors.surfaceContainerLow,
@@ -193,13 +205,13 @@ private fun CapsuleTabs(tabs: List<String>, selected: String, select: (String) -
                 .offset { IntOffset((capsuleWidth * slide).roundToPx(), 0) }
                 .background(colors.primaryContainer, RoundedCornerShape(50)))
             Row(Modifier.fillMaxWidth()) {
-                tabs.forEach { label ->
-                    val active = label == selected
+                tabs.forEach { (key, label) ->
+                    val active = key == selected
                     val tint by animateColorAsState(
                         if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         tween(260), label = "Tab label")
                     Box(Modifier.weight(1f).height(42.dp)
-                        .clickable(remember { MutableInteractionSource() }, indication = null) { select(label) },
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { select(key) },
                         contentAlignment = Alignment.Center) {
                         Text(label, color = tint, style = MaterialTheme.typography.titleSmall,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
@@ -215,6 +227,7 @@ private fun CapsuleTabs(tabs: List<String>, selected: String, select: (String) -
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearingCache by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf<String?>(null) }
@@ -226,57 +239,70 @@ private fun LibraryPage(model: StudioLibrary) {
         exporting = null
     }
     Column(Modifier.fillMaxSize()) {
-        CapsuleTabs(listOf("Library", "Sources"), tab) { tab = it }
+        CapsuleTabs(listOf("Library" to stringResource(R.string.studio_tab_library),
+            "Sources" to stringResource(R.string.studio_tab_sources)), tab) { tab = it }
         Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
             val items = model.configs
+            // One encode for the whole library, not one per card: it
+            // validates and serializes every enabled config.
+            val desired = remember(items) { runCatching { RuntimeSnapshot.encode(items) } }
+            val synced = isSnapshotSynced(model.applied, desired.getOrNull())
+            val syncError = desired.exceptionOrNull()?.message
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !model.busy, modifier = Modifier.weight(1f),
-                            onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, "Create config") }
+                            onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, stringResource(R.string.studio_create_config)) }
                         OutlinedButton(enabled = !model.busy, modifier = Modifier.weight(1f),
-                            onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
+                            onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_json)) }
                     }
                 }
                 if (items.isEmpty()) item { StudioCard {
-                    StudioTitle("Your library is empty")
-                    Caption("Import a JSON file or create your first configuration.")
+                    StudioTitle(stringResource(R.string.studio_library_empty))
+                    Caption(stringResource(R.string.studio_library_empty_body))
                 } }
                 items(items, key = { it.id }) { item ->
+                    val targets = remember(item) { item.targets() }
                     StudioCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            item.targets().firstOrNull()?.let { AppIcon(it); Spacer(Modifier.width(12.dp)) }
+                            targets.firstOrNull()?.let { AppIcon(it); Spacer(Modifier.width(12.dp)) }
                             Column(Modifier.weight(1f)) {
                                 StudioTitle(item.name)
-                                Caption("${item.rules.size} rules")
+                                Caption(stringResource(R.string.studio_rules_count, item.rules.size))
                             }
                             Box {
-                                IconButton(onClick = { menu = item.id }) { Icon(painterResource(R.drawable.tb_dots_vertical), "More options for ${item.name}") }
+                                IconButton(onClick = { menu = item.id }) {
+                                    Icon(painterResource(R.drawable.tb_dots_vertical),
+                                        stringResource(R.string.studio_more_options, item.name))
+                                }
                                 DropdownMenu(expanded = menu == item.id, onDismissRequest = { menu = null }) {
-                                    DropdownMenuItem(text = { Text("View or edit JSON") }, onClick = { menu = null; jsonId = item.id })
-                                    DropdownMenuItem(text = { Text("Export JSON") }, onClick = {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.studio_view_edit_json)) }, onClick = { menu = null; jsonId = item.id })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.studio_export_json)) }, onClick = {
                                         menu = null; exporting = item.id; save.launch(item.name.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(64) + ".json")
                                     })
-                                    DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = null; deleting = item.id })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.clear_cache)) }, onClick = { menu = null; clearingCache = item.id })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { menu = null; deleting = item.id })
                                 }
                             }
                         }
-                        val otherTargets = item.targets().drop(1)
+                        val otherTargets = targets.drop(1)
                         if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
-                        ConfigActions(model, item)
-                        item.targets().firstOrNull()?.let { packageName ->
+                        ConfigActions(model, item,
+                            inScope = model.scope?.containsAll(targets) == true,
+                            synced = synced, syncError = syncError)
+                        targets.firstOrNull()?.let { packageName ->
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = {
                                     context.packageManager.getLaunchIntentForPackage(packageName)
                                         ?.let(context::startActivity)
-                                        ?: run { model.message = "This app has no launch activity." }
-                                }) { Text("Open app") }
+                                        ?: run { model.message = context.getString(R.string.studio_no_launch_activity) }
+                                }) { Text(stringResource(R.string.studio_open_app)) }
                                 TextButton(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                         Uri.fromParts("package", packageName, null)))
-                                }) { Text("Force stop") }
+                                }) { Text(stringResource(R.string.studio_force_stop)) }
                             }
                         }
                     }
@@ -285,34 +311,42 @@ private fun LibraryPage(model: StudioLibrary) {
         }
         }
     }
+    model.configs.find { it.id == clearingCache }?.let { item ->
+        Confirm(stringResource(R.string.clear_cache_confirm_title),
+            stringResource(R.string.clear_cache_confirm_body, item.targets().joinToString(", ")),
+            stringResource(R.string.clear_cache), { clearingCache = null }) {
+            clearingCache = null; model.clearCache(item)
+        }
+    }
     model.configs.find { it.id == deleting }?.let { item ->
-        Confirm("Delete configuration?", item.name, "Delete", { deleting = null }) { deleting = null; model.remove(item) }
+        Confirm(stringResource(R.string.studio_delete_configuration_title), item.name,
+            stringResource(R.string.action_delete), { deleting = null }) { deleting = null; model.remove(item) }
     }
     model.configs.find { it.id == jsonId }?.let { item ->
         var raw by remember(item.id) { mutableStateOf(item.json().toString(2)) }
         var error by remember(item.id) { mutableStateOf<String?>(null) }
         AlertDialog(onDismissRequest = { jsonId = null },
-            title = { Text("Configuration JSON") },
+            title = { Text(stringResource(R.string.studio_configuration_json)) },
             text = {
                 Column(Modifier.widthIn(min = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = raw, onValueChange = { raw = it; error = null },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 360.dp),
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        label = { Text("JSON") }, isError = error != null)
+                        label = { Text(stringResource(R.string.studio_json)) }, isError = error != null)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = { TextButton(onClick = {
                 try {
                     // Bound the paste before parsing it on the main thread.
-                    require(raw.toByteArray().size <= 512 * 1024) { "JSON is too large." }
-                    val parsed = HookConfig.importDocument(JSONObject(raw))
+                    require(raw.toByteArray().size <= 512 * 1024) { context.getString(R.string.studio_json_too_large) }
+                    val parsed = HookConfig.importDocument(JsonGuard.parseObject(raw))
                     model.edit(item)
                     model.draft = parsed.copy(id = item.id, selected = item.selected)
                     jsonId = null
-                } catch (e: Exception) { error = e.localizedMessage ?: "Invalid JSON" }
-            }) { Text("Review edits") } },
-            dismissButton = { TextButton(onClick = { jsonId = null }) { Text("Close") } })
+                } catch (e: Exception) { error = e.localizedMessage ?: context.getString(R.string.studio_invalid_json) }
+            }) { Text(stringResource(R.string.studio_review_edits)) } },
+            dismissButton = { TextButton(onClick = { jsonId = null }) { Text(stringResource(R.string.action_close)) } })
     }
 }
 
@@ -332,18 +366,18 @@ private fun SourcesPage(model: StudioLibrary) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { StudioCard {
-            StudioTitle("Add a source")
-            Caption("Load a catalog of ready-made configurations.")
+            StudioTitle(stringResource(R.string.studio_add_source))
+            Caption(stringResource(R.string.studio_add_source_body))
             OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
-                shape = RoundedCornerShape(14.dp), label = { Text("HTTPS catalog URL") },
+                shape = RoundedCornerShape(14.dp), label = { Text(stringResource(R.string.studio_catalog_url)) },
                 leadingIcon = { Icon(painterResource(R.drawable.tb_link), contentDescription = null, modifier = Modifier.size(20.dp)) })
             Button(enabled = address.isNotBlank() && !model.busy, modifier = Modifier.fillMaxWidth(),
-                onClick = { model.source(address.trim()) }) { IconLabel(R.drawable.tb_download, "Load catalog") }
-            Caption("Catalogs are fetched on request. Importing opens a draft for review, nothing is enabled automatically.")
+                onClick = { model.source(address.trim()) }) { IconLabel(R.drawable.tb_download, stringResource(R.string.studio_load_catalog)) }
+            Caption(stringResource(R.string.studio_catalog_note))
         } }
         if (model.catalogs.isEmpty()) item { StudioCard {
-            StudioTitle("No sources yet")
-            Caption("Add a catalog URL above to browse configurations you can import.")
+            StudioTitle(stringResource(R.string.studio_no_sources))
+            Caption(stringResource(R.string.studio_no_sources_body))
         } }
         model.catalogs.forEach { source ->
             item(key = source.url) { StudioCard {
@@ -360,17 +394,17 @@ private fun SourcesPage(model: StudioLibrary) {
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) {
-                        Text(if (expanded == source.url) "Hide entries" else "Entries")
+                        Text(stringResource(if (expanded == source.url) R.string.studio_hide_entries else R.string.studio_entries))
                         Spacer(Modifier.width(6.dp))
                         Icon(painterResource(R.drawable.tb_chevron_down), contentDescription = null,
                             modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = if (expanded == source.url) 180f else 0f))
                     }
                     TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) {
-                        IconLabel(R.drawable.tb_refresh, "Refresh")
+                        IconLabel(R.drawable.tb_refresh, stringResource(R.string.action_refresh))
                     }
                     TextButton(enabled = !model.busy, onClick = { remove = source.url },
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
-                        IconLabel(R.drawable.tb_trash, "Remove")
+                        IconLabel(R.drawable.tb_trash, stringResource(R.string.action_remove))
                     }
                 }
             } }
@@ -384,17 +418,18 @@ private fun SourcesPage(model: StudioLibrary) {
                             Caption(entry.packages.joinToString("\n"))
                         }
                         Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
-                            Text("v${entry.version}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            Text(stringResource(R.string.studio_version, entry.version), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                         }
                     }
                     FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
-                        onClick = { model.openEntry(entry) }) { IconLabel(R.drawable.tb_file_import, "Import configuration") }
+                        onClick = { model.openEntry(entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
                 }
             }
         }
     }
     model.catalogs.find { it.url == remove }?.let { source ->
-        Confirm("Remove source?", source.name, "Remove", { remove = null }) { remove = null; model.removeSource(source) }
+        Confirm(stringResource(R.string.studio_remove_source_title), source.name,
+            stringResource(R.string.action_remove), { remove = null }) { remove = null; model.removeSource(source) }
     }
 }

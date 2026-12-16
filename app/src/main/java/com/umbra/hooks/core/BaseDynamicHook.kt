@@ -34,6 +34,16 @@ abstract class BaseDynamicHook : AppHook {
     // A discovery result must not be reported as installed in that case.
     protected open val mayDeferInstallation: Boolean = false
 
+    /**
+     * Whether a cached discovery result contains everything this hook
+     * looks for. A partial result (some evidence found, some missing)
+     * is still applied, but discovery retries after
+     * [DynamicCacheRules.PARTIAL_RETRY_MS] instead of the partial cache
+     * sealing out the missing hooks forever — the Grafika Pairip-only
+     * and Showly no-sync caches did exactly that.
+     */
+    protected open fun isCacheComplete(cachePrefs: SharedPreferences): Boolean = true
+
     @Volatile protected var logsEnabled = false
     protected lateinit var xposedModule: XposedModule
     protected lateinit var targetClassLoader: ClassLoader
@@ -194,38 +204,87 @@ abstract class BaseDynamicHook : AppHook {
         }
     }
 
+    /**
+     * Honour a user cache-clear request before anything reads the cache:
+     * empty the discovery cache and the identity memo in place (the old
+     * cache is not retained anywhere), then record the generation beside
+     * the empty cache so the wipe happens exactly once and discovery
+     * below rebuilds from scratch into the same files. Returns the
+     * generation now stored, so later cache rewrites in this process
+     * (publish, negative stamp) can preserve the marker.
+     */
+    private fun applyCacheClearRequest(context: Context, prefs: SharedPreferences): Long {
+        val stored = prefs.getLong(CacheClearRules.STORED_GENERATION_KEY, 0L)
+        val requested = PrefsManager.requestedClearGeneration(xposedModule, context.packageName)
+        if (!CacheClearRules.shouldClear(requested, stored)) return stored
+        prefs.edit().clear()
+            .putLong(CacheClearRules.STORED_GENERATION_KEY, requested).commit()
+        runCatching {
+            context.getSharedPreferences(prefsCacheName + "_identity", Context.MODE_PRIVATE)
+                .edit().clear().commit()
+        }
+        logInfo("[CACHE] Cleared by user request; rediscovering.")
+        return requested
+    }
+
     private fun onAppAttached(context: Context) {
         val prefs = context.getSharedPreferences(prefsCacheName, Context.MODE_PRIVATE)
+        val clearGeneration = applyCacheClearRequest(context, prefs)
         // Compute content identity once on attach to preserve the previous
         // synchronous cache-hit installation timing. Fresh scanning is asynchronous.
         val key = identity(context)
         if (detached) return
+        val now = System.currentTimeMillis()
         // A completed scan that found nothing is a valid result for this
-        // exact build; rescanning DexKit on every launch only burns
-        // battery. An app update or rules change alters the key.
+        // exact build, but only for a backoff interval: sealing it for
+        // the whole build meant one bad scan disabled the hook until
+        // the target app updated. An app update or rules change alters
+        // the key and retries immediately regardless.
+        var negativeFailures = 0
+        var partialApplied = false
         if (key != null && prefs.getString(DynamicCacheRules.BUILD_KEY, null) == key &&
             prefs.getBoolean(DynamicCacheRules.NEGATIVE_KEY, false)) {
-            logInfo("[CACHE] No targets for this build; discovery skipped.")
-            return
+            negativeFailures = prefs.getInt(DynamicCacheRules.NEGATIVE_FAILURES_KEY, 1)
+            val delay = DynamicCacheRules.negativeDelayMs(negativeFailures.coerceAtLeast(1))
+            if (!DynamicCacheRules.retryDue(
+                    prefs.getLong(DynamicCacheRules.NEGATIVE_AT_KEY, 0L), delay, now)) {
+                logInfo("[CACHE] No targets for this build; discovery skipped " +
+                    "(failure " + negativeFailures + ", retry after backoff).")
+                return
+            }
+            logInfo("[CACHE] Negative result backoff elapsed; rediscovering.")
         }
         if (key != null && prefs.getString(DynamicCacheRules.BUILD_KEY, null) == key && hasCandidates(prefs)) {
             val count = attempt { applyHooks(targetClassLoader, prefs) }
             if (count != null && (count > 0 || mayDeferInstallation)) {
                 logInfo("[CACHE] Candidate cache applied; registered " + count + " immediate hooks.")
-                return
+                if (isCacheComplete(prefs)) return
+                if (!DynamicCacheRules.retryDue(
+                        prefs.getLong(DynamicCacheRules.PARTIAL_AT_KEY, 0L),
+                        DynamicCacheRules.PARTIAL_RETRY_MS, now)) {
+                    logInfo("[CACHE] Partial cache; rediscovery deferred until retry interval.")
+                    return
+                }
+                // Fall through: cached hooks are already installed for
+                // this process (adapters dedupe on re-apply) and the
+                // scan below looks for the missing evidence.
+                partialApplied = true
+                logInfo("[CACHE] Partial cache; rediscovering for the missing targets.")
+            } else {
+                logInfo("[CACHE] No immediate installation; invalidating and rediscovering.")
             }
-            logInfo("[CACHE] No immediate installation; invalidating and rediscovering.")
         }
         // Each adapter owns a separate cache preference file. No user settings
         // are touched, and old schema/version-only entries are invalidated.
         synchronized(lifecycle) {
             if (detached || task != null) return
-            prefs.edit().clear().apply()
+            prefs.edit().clear()
+                .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration).apply()
             val executor = Executors.newSingleThreadExecutor()
             worker = executor
             task = executor.submit {
                 try {
-                    discover(context, prefs, key)
+                    discover(context, prefs, key, negativeFailures, partialApplied, clearGeneration)
                 } catch (t: Throwable) {
                     logError("[ERROR] Background discovery failed.", t)
                 } finally {
@@ -241,7 +300,14 @@ abstract class BaseDynamicHook : AppHook {
         }
     }
 
-    private fun discover(context: Context, prefs: SharedPreferences, key: String?) {
+    private fun discover(
+        context: Context,
+        prefs: SharedPreferences,
+        key: String?,
+        negativeFailures: Int,
+        partialApplied: Boolean,
+        clearGeneration: Long,
+    ) {
         if (detached || Thread.currentThread().isInterrupted) return
         // Existing adapters write discovery candidates through SharedPreferences.
         // Isolate those writes from the persistent cache until this generation
@@ -258,19 +324,42 @@ abstract class BaseDynamicHook : AppHook {
             }
             synchronized(lifecycle) {
                 if (detached || Thread.currentThread().isInterrupted) return
-                val usable = count != null && hasCandidates(staging) && (count > 0 || mayDeferInstallation)
-                if (usable && key != null) publishCache(prefs, staging, key)
-                else if (count != null && key != null && !hasCandidates(staging)) {
+                // partialApplied: adapters dedupe hooks already installed
+                // from the partial cache, so a completing rediscovery can
+                // legitimately register zero new handles this process.
+                val usable = count != null && hasCandidates(staging) &&
+                    (count > 0 || mayDeferInstallation || partialApplied)
+                val complete = usable && isCacheComplete(staging)
+                if (usable && key != null) {
+                    publishCache(prefs, staging, key, clearGeneration)
+                    if (!complete) {
+                        // Partial: keep what was found, stamp it so the
+                        // next retry is scheduled instead of sealed.
+                        prefs.edit()
+                            .putLong(DynamicCacheRules.PARTIAL_AT_KEY, System.currentTimeMillis())
+                            .apply()
+                        logInfo("[DISCOVERY] Partial result cached; missing targets " +
+                            "will be rediscovered after the retry interval.")
+                    }
+                } else if (count != null && key != null && !hasCandidates(staging)) {
                     // Negative cache: scan completed, nothing to hook.
+                    // Stamped with a failure count so the backoff in
+                    // onAppAttached eventually retries.
                     prefs.edit().clear()
+                        .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration)
                         .putString(DynamicCacheRules.BUILD_KEY, key)
-                        .putBoolean(DynamicCacheRules.NEGATIVE_KEY, true).apply()
-                } else prefs.edit().clear().apply()
-                if (!usable || count == 0) {
+                        .putBoolean(DynamicCacheRules.NEGATIVE_KEY, true)
+                        .putLong(DynamicCacheRules.NEGATIVE_AT_KEY, System.currentTimeMillis())
+                        .putInt(DynamicCacheRules.NEGATIVE_FAILURES_KEY, negativeFailures + 1)
+                        .apply()
+                                } else prefs.edit().clear()
+                    .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration).apply()
+                if (!usable || (count == 0 && !partialApplied)) {
                     logInfo("[DISCOVERY] No confirmed immediate installation; no success notification.")
                     return
                 }
                 logInfo("[DISCOVERY] Registered " + count + " immediate hooks; behavior still requires runtime validation.")
+                if (!complete) return
             }
         } finally {
             runCatching { context.deleteSharedPreferences(stagingName) }
@@ -286,10 +375,15 @@ abstract class BaseDynamicHook : AppHook {
         }
     }
 
-    private fun publishCache(destination: SharedPreferences, staging: SharedPreferences, key: String) {
+    private fun publishCache(destination: SharedPreferences, staging: SharedPreferences, key: String,
+                             clearGeneration: Long) {
         val editor = destination.edit().clear()
+            .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration)
         for ((name, value) in staging.all) {
-            if (name == DynamicCacheRules.BUILD_KEY || name == "app_version") continue
+            if (name == DynamicCacheRules.BUILD_KEY || name == DynamicCacheRules.NEGATIVE_KEY ||
+                name == DynamicCacheRules.NEGATIVE_AT_KEY ||
+                name == DynamicCacheRules.NEGATIVE_FAILURES_KEY ||
+                name == DynamicCacheRules.PARTIAL_AT_KEY || name == "app_version") continue
             when (value) {
                 is String -> editor.putString(name, value)
                 is Set<*> -> {

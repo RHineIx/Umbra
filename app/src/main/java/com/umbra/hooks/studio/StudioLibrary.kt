@@ -10,7 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.libxposed.service.XposedService
+import com.umbra.hooks.R
 import com.umbra.hooks.utils.Constants
+import com.umbra.hooks.utils.PrefsManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +36,8 @@ internal data class BrowseEntry(val owner: String, val name: String, val descrip
     val constructor: Boolean)
 internal data class Catalog(val url: String, val name: String, val entries: List<CatalogEntry>, val document: JSONObject) {
     companion object {
+        // The document text is depth-checked by JsonGuard at every parse
+        // point (fetch, library load) before it reaches this reader.
         fun read(url: String, document: JSONObject): Catalog {
             require(document.optInt("schemaVersion") == 1) { "Unsupported catalog version." }
             val entries = document.getJSONArray("configs")
@@ -42,6 +46,7 @@ internal data class Catalog(val url: String, val name: String, val entries: List
                 (0 until entries.length()).map { i ->
                     val entry = entries.getJSONObject(i)
                     val apps = entry.getJSONArray("apps")
+                    require(apps.length() <= 1000) { "Catalog entry lists too many apps." }
                     CatalogEntry(entry.getString("name"), entry.getString("versionName"),
                         (0 until apps.length()).map { apps.getJSONObject(it).getString("packageName") },
                         URL(URL(url), entry.getString("downloadUrl")).toString())
@@ -72,7 +77,7 @@ private fun fetch(url: String): JSONObject {
         connection.readTimeout = 10000
         connection.instanceFollowRedirects = false
         require(connection.responseCode == 200) { "The server returned HTTP ${connection.responseCode}." }
-        connection.inputStream.use { JSONObject(it.readDocument()) }
+        connection.inputStream.use { JsonGuard.parseObject(it.readDocument()) }
     } finally { connection.disconnect() }
 }
 
@@ -154,8 +159,18 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         if (framework === service) {
             scope = snapshot.first
             applied = snapshot.second
-            val desired = RuntimeSnapshot.encode(configs)
-            if (pendingSnapshot == null && desired != snapshot.second) persist(configs, catalogs, desired)
+            if (pendingSnapshot == null) {
+                // A pending snapshot (possibly the empty safe-disable one)
+                // is flushed as-is below; recomputing the desired set must
+                // not block it. With nothing pending, an over-limit enabled
+                // set is not pushed and not silently emptied on reconnect:
+                // the applied snapshot stays, and the synced state stays
+                // visibly out of sync until the user disables something.
+                val desired = runCatching { RuntimeSnapshot.encode(configs) }.getOrNull()
+                if (desired == null) {
+                    message = "Enabled configurations exceed the runtime limits; nothing was pushed. Disable a configuration to sync safely."
+                } else if (desired != snapshot.second) persist(configs, catalogs, desired)
+            }
             flush(service)
         }
     }
@@ -177,6 +192,22 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun cancelRequest() {
         approval?.completeExceptionally(IllegalStateException("Scope request cancelled in Umbra."))
+    }
+
+    /**
+     * Record a cache-clear request for every app this configuration
+     * targets. The cached method files live inside those apps, so each
+     * one empties its Umbra cache at its next start and rediscovers;
+     * nothing is deleted from here and the old cache is not kept.
+     */
+    fun clearCache(item: HookConfig) = work {
+        val app = getApplication<Application>()
+        val targets = item.targets()
+        val recorded = withContext(Dispatchers.IO) {
+            PrefsManager.requestCacheClear(framework, targets)
+        }
+        message = if (recorded) app.getString(R.string.clear_cache_done, targets.joinToString(", "))
+            else app.getString(R.string.clear_cache_failed)
     }
 
     fun removePackage(packageName: String) = work {
@@ -210,7 +241,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             val text = app.getSharedPreferences("umbra_studio_draft", android.content.Context.MODE_PRIVATE)
                 .getString("draft", null)
             if (text != null) {
-                val j = JSONObject(text)
+                val j = JsonGuard.parseObject(text)
                 val rules = j.getJSONArray("rules")
                 draft = HookConfig(
                     id = j.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
@@ -250,7 +281,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun load() = work(quiet = true) {
         val (items, sources, journal) = withContext(Dispatchers.IO) {
-            val json = try { library.openRead().use { JSONObject(it.readDocument(8 * 1024 * 1024)) } }
+            val json = try { library.openRead().use { JsonGuard.parseObject(it.readDocument(8 * 1024 * 1024)) } }
                 catch (e: FileNotFoundException) { if (library.baseFile.exists()) throw e else JSONObject() }
             val items = json.optJSONArray("configs") ?: JSONArray()
             val sources = json.optJSONArray("sources") ?: JSONArray()
@@ -314,7 +345,16 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     private suspend fun storeConfig(item: HookConfig, sync: Boolean) {
         val items = if (configs.any { it.id == item.id }) configs.map { if (it.id == item.id) item else it }
             else configs + item
-        persist(items, catalogs, if (sync) RuntimeSnapshot.encode(items) else pendingSnapshot)
+        // Disabling (or saving a previously enabled configuration as
+        // disabled) must never be refused because the remaining enabled
+        // set exceeds the runtime limits: an empty snapshot is pushed
+        // instead. Enabling stays strict so the limit error is visible.
+        val snapshot = when {
+            !sync -> pendingSnapshot
+            item.selected -> RuntimeSnapshot.encode(items)
+            else -> RuntimeSnapshot.encodeOrEmpty(items)
+        }
+        persist(items, catalogs, snapshot)
         if (sync) framework?.let { flush(it) }
     }
 
@@ -352,7 +392,14 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun enable(item: HookConfig, enabled: Boolean) = work {
         if (enabled) approve(item.targets(), item.id)
         storeConfig(item.copy(selected = enabled), true)
+        // If the remaining enabled set still exceeds the runtime limits,
+        // an empty snapshot was pushed instead; say so plainly.
+        val emptied = !enabled && runCatching { RuntimeSnapshot.encode(configs) }.isFailure
         message = when {
+            emptied && pendingSnapshot != null ->
+                "Disabled. Remaining enabled configurations exceed the runtime limits, so an empty snapshot will sync when LSPosed reconnects."
+            emptied ->
+                "Disabled. Remaining enabled configurations exceed the runtime limits, so an empty snapshot was pushed. Restart the target apps."
             pendingSnapshot != null -> "Changes saved. They will sync when LSPosed reconnects."
             enabled -> "Enabled. Restart the target app."
             else -> "Disabled. Restart the target app."
@@ -361,14 +408,14 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun remove(item: HookConfig) = work {
         val items = configs.filterNot { it.id == item.id }
-        persist(items, catalogs, if (item.selected) RuntimeSnapshot.encode(items) else pendingSnapshot)
+        persist(items, catalogs, if (item.selected) RuntimeSnapshot.encodeOrEmpty(items) else pendingSnapshot)
         if (item.selected) framework?.let { flush(it) }
     }
 
     fun importFile(uri: Uri) = work {
         val item = withContext(Dispatchers.IO) {
             val json = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readDocument() }
-            HookConfig.importDocument(JSONObject(requireNotNull(json) { "File could not be opened." }))
+            HookConfig.importDocument(JsonGuard.parseObject(requireNotNull(json) { "File could not be opened." }))
         }
         edit(item)
         message = "Review this configuration before saving."
@@ -454,23 +501,40 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                         // The preview must resolve exactly like the runtime:
                         // an exact rule without opcodes also sees inherited
                         // methods, which a declared-class DexKit search misses.
-                        val methods: List<java.lang.reflect.Executable> =
+                        // Same candidate ordering, completeness and
+                        // selection as the runtime, so the preview picks
+                        // exactly what installation would pick.
+                        val result: CandidateResult =
                             if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
-                                RuleSearch.exactExecutables(candidate, loader)
+                                val exact = RuleSearch.exactExecutables(candidate, loader)
+                                CandidateSelection.result(exact,
+                                    if (exact.size > CandidateSelection.LIMIT)
+                                        CandidateCompleteness.TRUNCATED
+                                    else CandidateCompleteness.COMPLETE)
                             } else {
                                 if (dex == null) {
                                     System.loadLibrary("dexkit")
                                     dex = DexKitBridge.create(loader, true)
                                 }
-                                RuleSearch.find(dex, candidate, step).mapNotNull { data ->
+                                val data = RuleSearch.find(dex, candidate, step)
+                                var unresolved = 0
+                                val resolved = data.mapNotNull { item ->
                                     runCatching<java.lang.reflect.Executable> {
-                                        if (data.isConstructor) data.getConstructorInstance(loader)
-                                        else data.getMethodInstance(loader)
-                                    }.getOrNull()
+                                        if (item.isConstructor) item.getConstructorInstance(loader)
+                                        else item.getMethodInstance(loader)
+                                    }.onFailure { unresolved++ }.getOrNull()
                                 }
+                                CandidateSelection.result(resolved, when {
+                                    unresolved > 0 -> CandidateCompleteness.PARTIAL
+                                    data.size > CandidateSelection.LIMIT ->
+                                        CandidateCompleteness.TRUNCATED
+                                    else -> CandidateCompleteness.COMPLETE
+                                })
                             }
-                        val picked = RuleSearch.select(candidate, methods)
-                        steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
+                        val methods = result.candidates
+                        val picked = CandidateSelection.select(candidate, result)
+                        steps += "${step.label}: ${methods.size} match(es) " +
+                            "(${result.completeness.name.lowercase()}), ${picked.size} selected"
                         matches += methods.map { "${step.name}: ${RuleSearch.descriptor(it)}" }
                         if (picked.isNotEmpty()) {
                             selected = picked.map { RuleSearch.descriptor(it) }

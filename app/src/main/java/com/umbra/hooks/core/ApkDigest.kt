@@ -17,7 +17,14 @@ internal object ApkDigest {
                 digest.update(buffer, 0, count)
             }
         }
-        val bytes = digest.digest()
+        return hex(digest.digest())
+    }
+
+    /** Hash of an in-memory value, e.g. a signing certificate's DER encoding. */
+    fun sha256(bytes: ByteArray): String =
+        hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun hex(bytes: ByteArray): String {
         val result = CharArray(bytes.size * 2)
         for (i in bytes.indices) {
             val value = bytes[i].toInt() and 255

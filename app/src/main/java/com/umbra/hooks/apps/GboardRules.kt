@@ -44,6 +44,20 @@ internal object GboardRules {
 
     fun sha256(file: File): String = ApkDigest.sha256(file)
 
+    data class FileStat(val path: String, val length: Long, val lastModified: Long)
+
+    /**
+     * Cheap identity fingerprint the content hash is memoized against.
+     * Format is unchanged from the inline construction it replaced, so
+     * existing memos stay valid. Any real update changes version,
+     * lastUpdateTime, or a file's length/mtime and forces a rehash;
+     * split order is significant (a reorder only costs a rehash).
+     */
+    fun identityStat(version: Long, lastUpdateTime: Long, files: List<FileStat>): String =
+        (listOf(version.toString(), lastUpdateTime.toString()) + files.map {
+            "${it.path}:${it.length}:${it.lastModified}"
+        }).joinToString("|")
+
     fun buildKey(code: Long, name: String?, updated: Long, baseHash: String, splitHashes: List<String>): String =
         listOf(SCHEMA.toString(), code.toString(), name.orEmpty(), updated.toString(),
             baseHash, splitHashes.sorted().joinToString(",")).joinToString(":")

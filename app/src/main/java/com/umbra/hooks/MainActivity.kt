@@ -88,6 +88,18 @@ class MainActivity : ComponentActivity() {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url))) }
                         },
                         onLogsChanged = viewModel::toggleLogs,
+                        onClearCache = { packageName ->
+                            val recorded = PrefsManager.requestCacheClear(xposedService, listOf(packageName))
+                            if (recorded) Toast.makeText(this@MainActivity,
+                                getString(R.string.clear_cache_done, appLabel(packageName)),
+                                Toast.LENGTH_LONG).show()
+                            else toast(R.string.clear_cache_failed)
+                        },
+                        onClearAllCaches = {
+                            if (PrefsManager.requestCacheClear(xposedService, null))
+                                toast(R.string.clear_all_caches_done)
+                            else toast(R.string.clear_cache_failed)
+                        },
                         onHideIconChanged = ::toggleLauncherIcon,
                         onDeveloperClick = {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/RHineIx"))) }
@@ -189,6 +201,10 @@ class MainActivity : ComponentActivity() {
         } else toast(R.string.toast_settings_failed)
         return saved
     }
+
+    private fun appLabel(packageName: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+    }.getOrDefault(packageName)
 
     private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }

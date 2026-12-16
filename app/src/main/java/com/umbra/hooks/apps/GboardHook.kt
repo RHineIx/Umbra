@@ -10,6 +10,7 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import com.umbra.hooks.core.BaseDynamicHook
+import com.umbra.hooks.core.CacheClearRules
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
 import com.umbra.hooks.core.DexKitRuntime
@@ -123,33 +124,52 @@ class GboardHook : BaseDynamicHook() {
         // Retry if the provider was not yet resolvable at package-load time.
         if (!providerHookInstalled) hookClipboardProvider(targetClassLoader)
         val cache = context.getSharedPreferences(prefsCacheName, Context.MODE_PRIVATE)
+        // User cache-clear request, honoured before the identity memo or
+        // any cached method is read: empty the whole cache file (methods
+        // and identity memo alike; nothing is retained) and record the
+        // generation so it happens once. Discovery below then runs from
+        // scratch synchronously, exactly like a first start. The internal
+        // clearCache() stale-pair path deliberately keeps both the marker
+        // and the identity memo.
+        val storedClear = cache.getLong(CacheClearRules.STORED_GENERATION_KEY, 0L)
+        val requestedClear = PrefsManager.requestedClearGeneration(xposedModule, context.packageName)
+        if (CacheClearRules.shouldClear(requestedClear, storedClear)) {
+            cache.edit().clear()
+                .putLong(CacheClearRules.STORED_GENERATION_KEY, requestedClear)
+                .commit()
+            logInfo("[CACHE] Cleared by user request; rediscovering.")
+        }
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
         logInfo("[CONFIG] Gboard version=${info.versionName} ($version), clipboardLimit=$clipboardLimit, " +
             "retentionDays=${retentionDurationMillis / MILLIS_PER_DAY}.")
-        // Exact content identity (including splits). Hash once per process,
-        // never on clipboard queries or key presses. An unreadable APK disables
-        // persistent caching, not discovery for the current process.
-        // Memoize the content hash against file stat (path/length/mtime
-        // + version): hashing all splits on every Gboard start is
-        // main-thread I/O on the keyboard's critical path. Any real
-        // update changes the stat and forces a rehash.
-        val paths = listOf(context.applicationInfo.sourceDir) +
-            context.applicationInfo.splitSourceDirs.orEmpty()
-        val stat = (listOf(version.toString(), info.lastUpdateTime.toString()) + paths.map { path ->
-            val file = File(path); "$path:${file.length()}:${file.lastModified()}"
-        }).joinToString("|")
-        val buildKey = runCatching {
-            if (cache.getString(KEY_IDENTITY_STAT, null) == stat) {
-                cache.getString(KEY_IDENTITY_KEY, null)?.let { return@runCatching it }
-            }
-            val key = GboardRules.buildKey(version, info.versionName, info.lastUpdateTime,
-                GboardRules.sha256(File(context.applicationInfo.sourceDir)),
-                context.applicationInfo.splitSourceDirs.orEmpty().map { GboardRules.sha256(File(it)) })
-            cache.edit().putString(KEY_IDENTITY_STAT, stat).putString(KEY_IDENTITY_KEY, key).apply()
-            key
-        }.getOrNull()
-        if (buildKey != null && cache.getString(TARGET_BUILD_KEY, null) == buildKey && hasValidCache(cache)) {
+        // Exact content identity (including splits), memoized against
+        // file stat (path/length/mtime + version): hashing all splits on
+        // every Gboard start is main-thread I/O on the keyboard's
+        // critical path, and any real update changes the stat.
+        //
+        // Timing contract: hook installation itself stays synchronous
+        // inside Application.attach, before Gboard reads and caches the
+        // clipboard flags during startup; deferring DexKit discovery to
+        // a background thread would let those reads happen unhooked.
+        // The one part that can safely leave the main thread is the
+        // content hash on a stat miss (first start / app update): it
+        // only keys the persistent cache, so it runs in the background
+        // after the hooks are already installed. If the process dies
+        // before it lands, the cache simply has no build marker and the
+        // next start rediscovers synchronously.
+        val sourceDir = context.applicationInfo.sourceDir
+        val splitDirs = context.applicationInfo.splitSourceDirs.orEmpty().toList()
+        val stat = GboardRules.identityStat(version, info.lastUpdateTime,
+            (listOf(sourceDir) + splitDirs).map { path ->
+                val file = File(path)
+                GboardRules.FileStat(path, file.length(), file.lastModified())
+            })
+        val memoizedKey = if (cache.getString(KEY_IDENTITY_STAT, null) == stat) {
+            cache.getString(KEY_IDENTITY_KEY, null)
+        } else null
+        if (memoizedKey != null && cache.getString(TARGET_BUILD_KEY, null) == memoizedKey &&
+            hasValidCache(cache)) {
             applyHooks(targetClassLoader, cache)
             if (dynamicReady.get()) {
                 logInfo("[CACHE] Validated exact-build Gboard methods installed.")
@@ -158,20 +178,67 @@ class GboardHook : BaseDynamicHook() {
         }
         // A cached method can resolve but still fail to hook. Clear the stale
         // pair and rediscover immediately instead of waiting for another launch.
+        // The identity memo survives clearCache, so a rediscovery for the
+        // same build needs no rehash either.
         clearCache(cache)
         DexKitRuntime.open(xposedModule, context.applicationInfo, targetClassLoader, fullLoader = true).use { bridge ->
             performSearchSynchronous(bridge, cache)
         }
         if (dynamicReady.get()) {
-            if (buildKey != null) {
-                cache.edit().putInt(CACHE_SCHEMA_KEY, CACHE_SCHEMA).putString(TARGET_BUILD_KEY, buildKey).apply()
-            } else clearCache(cache)
+            if (memoizedKey != null) {
+                cache.edit().putInt(CACHE_SCHEMA_KEY, CACHE_SCHEMA)
+                    .putString(TARGET_BUILD_KEY, memoizedKey).apply()
+            } else {
+                rememberBuildIdentityAsync(
+                    cache, stat, version, info.versionName, info.lastUpdateTime,
+                    sourceDir, splitDirs
+                )
+            }
             logInfo("[SUCCESS] Gboard clipboard flags and retention hooks are installed.")
         } else {
             clearCache(cache)
             initialized.set(false)
             logInfo("[WARN] Incomplete dynamic discovery; original flag/retention behavior retained.")
         }
+    }
+
+    /**
+     * Hash the APK splits off the main thread and only then publish the
+     * cache build marker. Failure leaves the method entries without a
+     * marker, which [hasValidCache] rejects, so the next start
+     * rediscovers; discovery for this process is unaffected. A late
+     * write racing a hot-reload generation can at worst pair a build
+     * marker with cleared method entries, which is likewise rejected.
+     */
+    private fun rememberBuildIdentityAsync(
+        cache: SharedPreferences,
+        stat: String,
+        version: Long,
+        versionName: String?,
+        lastUpdateTime: Long,
+        sourceDir: String,
+        splitDirs: List<String>,
+    ) {
+        val thread = Thread {
+            runCatching {
+                val key = GboardRules.buildKey(version, versionName, lastUpdateTime,
+                    GboardRules.sha256(File(sourceDir)),
+                    splitDirs.map { GboardRules.sha256(File(it)) })
+                cache.edit()
+                    .putString(KEY_IDENTITY_STAT, stat)
+                    .putString(KEY_IDENTITY_KEY, key)
+                    .putInt(CACHE_SCHEMA_KEY, CACHE_SCHEMA)
+                    .putString(TARGET_BUILD_KEY, key)
+                    .apply()
+                logInfo("[CACHE] Exact-build identity hashed in background and cached.")
+            }.onFailure {
+                logInfo("[WARN] Background identity hash failed; cache left unmarked " +
+                    "and discovery will repeat next start.")
+            }
+        }
+        thread.name = "umbra-gboard-identity"
+        thread.isDaemon = true
+        thread.start()
     }
 
     private fun clearCache(cache: SharedPreferences) {
