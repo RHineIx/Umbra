@@ -1,0 +1,75 @@
+{
+  "format": "umbra.hooks",
+  "schemaVersion": 1,
+  "name": "ArabicWalls Pro",
+  "packages": [
+    "com.mahmoudzadah.app.arabic.wallpapers"
+  ],
+  "rules": [
+    {
+      "name": "Prime Mode",
+      "lookup": "EXACT",
+      "targetKind": "METHOD",
+      "owner": "Lcom/mahmoudzadah/app/arabic/wallpapers/InAppBilling/Billing;",
+      "method": "get_PRIME_MODE",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public",
+        "static"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Not Confirmed Free",
+      "lookup": "EXACT",
+      "targetKind": "METHOD",
+      "owner": "Lcom/mahmoudzadah/app/arabic/wallpapers/InAppBilling/Billing;",
+      "method": "isConfirmedFree",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public",
+        "static"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "FALSE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Force setPro True",
+      "lookup": "EXACT",
+      "targetKind": "METHOD",
+      "owner": "Lcom/mahmoudzadah/app/arabic/wallpapers/InAppBilling/Billing;",
+      "method": "setPro",
+      "needle": "",
+      "parameters": "Z",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "V",
+      "flags": [
+        "private"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "BEFORE",
+      "value": "{\"0\":true}",
+      "count": "1",
+      "opcodes": ""
+    }
+  ]
+}

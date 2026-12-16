@@ -1,6 +1,16 @@
 {
   "configs": [
     {
+      "name": "ArabicWalls Pro",
+      "versionName": "1.0",
+      "apps": [
+        {
+          "packageName": "com.mahmoudzadah.app.arabic.wallpapers"
+        }
+      ],
+      "downloadUrl": "arabicwalls-pro.json"
+    },
+    {
       "apps": [
         {
           "packageName": "net.darktunnel.app"
