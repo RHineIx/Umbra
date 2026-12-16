@@ -1,8 +1,10 @@
 package com.umbra.hooks.studio
 
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import android.util.AtomicFile
 import com.umbra.hooks.core.DexKitRuntime
+import com.umbra.hooks.core.DynamicCacheRules
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
 import io.github.libxposed.api.XposedInterface
@@ -20,6 +22,70 @@ import java.lang.reflect.Modifier
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * How much of the candidate set a search actually proved.
+ *
+ * [COMPLETE]: every match is present. [TRUNCATED]: an ordered prefix cut at
+ * the 129th candidate, so the first entry is still the true first but
+ * LAST/INDEX/UNIQUE/ALL cannot be proven. [PARTIAL]: some candidates could
+ * not even be resolved, so no positional selection is trustworthy.
+ */
+internal enum class CandidateCompleteness { COMPLETE, TRUNCATED, PARTIAL }
+
+internal data class CandidateResult(
+    val candidates: List<Executable>,
+    val completeness: CandidateCompleteness,
+) {
+    val complete: Boolean get() = completeness == CandidateCompleteness.COMPLETE
+}
+
+/** One ordering and selection rule shared by runtime installation and preview. */
+internal object CandidateSelection {
+    const val LIMIT = 128
+
+    /** Canonical order: de-duplicated, sorted by JVM descriptor. */
+    fun ordered(candidates: List<Executable>): List<Executable> =
+        candidates.distinct().sortedBy { RuleSearch.descriptor(it) }
+
+    fun result(raw: List<Executable>, completeness: CandidateCompleteness): CandidateResult {
+        val ordered = ordered(raw)
+        // More than LIMIT raw candidates can only be a truncated prefix:
+        // searches stop at LIMIT + 1 to detect exactly that.
+        val effective = if (completeness == CandidateCompleteness.COMPLETE && raw.size > LIMIT)
+            CandidateCompleteness.TRUNCATED else completeness
+        return CandidateResult(ordered, effective)
+    }
+
+    fun select(rule: HookRule, result: CandidateResult): List<Executable> {
+        val proven = when (rule.selection) {
+            Selection.FIRST -> result.completeness != CandidateCompleteness.PARTIAL
+            Selection.UNIQUE, Selection.LAST, Selection.ALL, Selection.INDEX -> result.complete
+        }
+        if (!proven) throw TooManyMatchesException(
+            "${rule.selection} selection needs complete results; this search was " +
+                "${result.completeness.name.lowercase()} at ${result.candidates.size} candidates. Narrow the rule.")
+        return RuleSearch.select(rule, result.candidates)
+    }
+}
+
+/** Logging must never break the intercepted method or abort sibling rules. */
+internal fun safelyLog(block: () -> Unit) {
+    try {
+        block()
+    } catch (error: VirtualMachineError) {
+        throw error
+    } catch (_: Throwable) {
+        // Diagnostics are best-effort only.
+    }
+}
+
+/** Hit counting exists only when a diagnostics listener will consume it. */
+internal class HitCounter(private val enabled: Boolean) {
+    private val hits = java.util.concurrent.atomic.AtomicLong(0)
+    val count: Long get() = hits.get()
+    fun next(): Long? = if (enabled) hits.incrementAndGet() else null
+}
+
 /** Installs user configurations in the target process. A bad rule never aborts its siblings. */
 internal class CustomHookEngine {
     private val handles = mutableListOf<XposedInterface.HookHandle>()
@@ -28,7 +94,7 @@ internal class CustomHookEngine {
         val document = try {
             module.getRemotePreferences(Constants.PREFS_FILE).getString(Constants.KEY_CUSTOM_HOOKS_CONFIG, null)
         } catch (error: Exception) {
-            module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Cannot read runtime configuration: ${error.javaClass.simpleName}")
+            safelyLog { module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Cannot read runtime configuration: ${error.javaClass.simpleName}") }
             return false
         }
         val configs = try {
@@ -38,12 +104,12 @@ internal class CustomHookEngine {
             }
         }
         catch (error: Exception) {
-            module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Invalid runtime configuration: ${error.javaClass.simpleName}")
+            safelyLog { module.log(Log.ERROR, StudioDiagnostics.TAG, "[${target.packageName}] Invalid runtime configuration: ${error.javaClass.simpleName}") }
             return false
         }
         if (configs.isEmpty()) return false
         val diagnostics = StudioDiagnostics(PrefsManager.getHookInt(module, Constants.KEY_GLOBAL_LOGS, 0) == 1) { level, message ->
-            module.log(level, StudioDiagnostics.TAG, "[${target.packageName}] $message")
+            safelyLog { module.log(level, StudioDiagnostics.TAG, "[${target.packageName}] $message") }
         }
         val loader = target.classLoader
         // Orphan slot cleanup, main process only to avoid cross-process
@@ -72,23 +138,35 @@ internal class CustomHookEngine {
                     }
                     try {
                         val compiled = CompiledRule(rule)
-                        val cacheKey = cacheKey(target, rule)
+                        val cacheKey = cacheKey(module, target, rule)
                         val cacheFile = cacheFile(target, config, ruleIndex)
-                        val cached = readCache(cacheFile, cacheKey, loader, compiled)
-                        var selected: List<Executable> = cached ?: emptyList()
+                        val cached = readCache(cacheFile, cacheKey, loader, rule)
+                        if (cached is MethodCache.Entry.Negative &&
+                            DynamicCacheRules.negativeActive(cached.retryAfterMs, System.currentTimeMillis())) {
+                            diagnostics.info("${rule.name}: no match cached; search deferred by negative-cache backoff")
+                            continue
+                        }
+                        val previousFailures = (cached as? MethodCache.Entry.Negative)?.failures ?: 0
+                        var selected: List<Executable> =
+                            (cached as? MethodCache.Entry.Hit)?.methods ?: emptyList()
                         var matched = selected.size
+                        var completeness = (cached as? MethodCache.Entry.Hit)?.completeness
+                            ?: CandidateCompleteness.COMPLETE
                         var path = "cache"
                         var lastFailure: String? = null
-                        if (cached == null) {
+                        val searched = cached !is MethodCache.Entry.Hit
+                        if (searched) {
                             selected = emptyList()
                             for (step in RuleSearch.steps(rule)) {
                                 try {
                                     val needsDex = step != Lookup.EXACT || rule.opcodes.isNotBlank()
                                     if (needsDex && bridge == null) bridge = DexKitRuntime.open(module, target.applicationInfo, loader)
-                                    val candidates = find(rule, compiled, step, loader, bridge).distinct().sortedBy(::signature)
-                                    matched = candidates.size
-                                    val choice = RuleSearch.select(rule, candidates)
-                                    diagnostics.info("${rule.name}: ${step.name} matched $matched, selected ${choice.size}")
+                                    val result = find(rule, compiled, step, loader, bridge)
+                                    matched = result.candidates.size
+                                    completeness = result.completeness
+                                    val choice = CandidateSelection.select(rule, result)
+                                    diagnostics.info("${rule.name}: ${step.name} matched $matched " +
+                                        "(${completeness.name.lowercase()}), selected ${choice.size}")
                                     if (choice.isNotEmpty()) { selected = choice; path = step.name; break }
                                 } catch (error: TooManyMatchesException) {
                                     // A later, narrower AUTO step may still
@@ -103,12 +181,17 @@ internal class CustomHookEngine {
                                 }
                             }
                         }
-                        diagnostics.info("${rule.name}: $path matched $matched, selected ${selected.size}")
+                        diagnostics.info("${rule.name}: $path matched $matched " +
+                            "(${completeness.name.lowercase()}), selected ${selected.size}")
                         if (selected.isEmpty()) {
                             diagnostics.warning(
                                 "${rule.name}: no selected method ($matched candidates in final search" +
                                     (lastFailure?.let { "; last failure: $it" } ?: "") + ")"
                             )
+                            // Negative cache with backoff: do not rescan
+                            // DexKit on every process start for a rule
+                            // that currently selects nothing.
+                            if (searched) writeNegativeCache(cacheFile, cacheKey, previousFailures + 1)
                             continue
                         }
                         var installedForRule = 0
@@ -132,20 +215,30 @@ internal class CustomHookEngine {
                             try {
                                 val firstUse = diagnostics.firstUse(rule.name)
                                 val failureReported = AtomicBoolean(false)
-                                val hits = java.util.concurrent.atomic.AtomicLong(0)
+                                // firstUse is non-null only when diagnostics
+                                // are enabled, so hits are counted only when
+                                // a listener will consume them. All logging
+                                // is isolated: it can never break the
+                                // intercepted method.
+                                val hits = HitCounter(firstUse != null)
                                 handles += module.hook(method).intercept { chain ->
-                                    firstUse?.invoke()
-                                    val hit = hits.incrementAndGet()
-                                    if (rule.trace) diagnostics.info(
-                                        "${rule.name}: hit #$hit args=${chain.args.map { describeArg(it) }}")
-                                    else if (hit == 10L || hit == 100L || hit == 1000L)
-                                        diagnostics.info("${rule.name}: $hit hits")
+                                    safelyLog {
+                                        firstUse?.invoke()
+                                        hits.next()?.let { hit ->
+                                            if (rule.trace) diagnostics.info(
+                                                "${rule.name}: hit #$hit args=${chain.args.map { describeArg(it) }}")
+                                            else if (hit == 10L || hit == 100L || hit == 1000L)
+                                                diagnostics.info("${rule.name}: $hit hits")
+                                        }
+                                    }
                                     if (!plan.conditionMatches(chain.args)) {
                                         return@intercept chain.proceed()
                                     }
                                     plan.invoke(chain) { error ->
-                                        if (failureReported.compareAndSet(false, true))
-                                            diagnostics.warning("${rule.name}: action failed: ${error.javaClass.simpleName}")
+                                        safelyLog {
+                                            if (failureReported.compareAndSet(false, true))
+                                                diagnostics.warning("${rule.name}: action failed: ${error.javaClass.simpleName}")
+                                        }
                                     }
                                 }
                                 occupied += method
@@ -164,8 +257,8 @@ internal class CustomHookEngine {
                         // a partial one would freeze a transient failure (or a
                         // duplicate owned by another rule) until the APK or
                         // the rule definition changed.
-                        if (cached == null && resolutionCacheable && installedForRule == selected.size) {
-                            if (writeCache(cacheFile, cacheKey, selected)) diagnostics.info("${rule.name}: cached for this APK and rule")
+                        if (searched && resolutionCacheable && installedForRule == selected.size) {
+                            if (writeCache(cacheFile, cacheKey, selected, completeness)) diagnostics.info("${rule.name}: cached for this APK and rule")
                             else diagnostics.warning("${rule.name}: could not save method cache")
                         }
                     } catch (error: Exception) {
@@ -204,19 +297,30 @@ internal class CustomHookEngine {
         step: Lookup,
         loader: ClassLoader,
         bridge: DexKitBridge?,
-    ): List<Executable> {
+    ): CandidateResult {
         if (step == Lookup.EXACT && rule.opcodes.isBlank()) {
-            return RuleSearch.exactExecutables(rule, loader)
+            val exact = RuleSearch.exactExecutables(rule, loader)
+            return CandidateSelection.result(exact,
+                if (exact.size > CandidateSelection.LIMIT) CandidateCompleteness.TRUNCATED
+                else CandidateCompleteness.COMPLETE)
         }
         val dex = checkNotNull(bridge)
-        return RuleSearch.find(dex, rule, step).asSequence()
-            .mapNotNull { data ->
-                runCatching<Executable> {
-                    if (data.isConstructor) data.getConstructorInstance(loader)
-                    else data.getMethodInstance(loader)
-                }.getOrNull()
-            }
-            .filter { compiled.matches(it) }.take(129).toList()
+        val data = RuleSearch.find(dex, rule, step)
+        var unresolved = 0
+        val resolved = data.mapNotNull { item ->
+            runCatching<Executable> {
+                if (item.isConstructor) item.getConstructorInstance(loader)
+                else item.getMethodInstance(loader)
+            }.onFailure { unresolved++ }.getOrNull()
+        }.filter { compiled.matches(it) }
+        // RuleSearch stops at LIMIT + 1 ordered candidates; reaching that
+        // bound means the set may continue past what was returned.
+        val completeness = when {
+            unresolved > 0 -> CandidateCompleteness.PARTIAL
+            data.size > CandidateSelection.LIMIT -> CandidateCompleteness.TRUNCATED
+            else -> CandidateCompleteness.COMPLETE
+        }
+        return CandidateSelection.result(resolved, completeness)
     }
 
     private fun describeArg(value: Any?): String = when (value) {
@@ -228,7 +332,11 @@ internal class CustomHookEngine {
 
     internal fun matches(rule: HookRule, method: Method): Boolean = CompiledRule(rule).matches(method)
 
-    internal fun select(rule: HookRule, methods: List<Method>): List<Method> = RuleSearch.select(rule, methods)
+    @Suppress("UNCHECKED_CAST")
+    internal fun select(rule: HookRule, methods: List<Method>): List<Method> =
+        CandidateSelection.select(rule, CandidateSelection.result(methods,
+            if (methods.size > CandidateSelection.LIMIT) CandidateCompleteness.TRUNCATED
+            else CandidateCompleteness.COMPLETE)) as List<Method>
 
     /**
      * Everything an action needs, parsed and validated once at install time.
@@ -299,7 +407,7 @@ internal class CustomHookEngine {
     internal fun prepare(rule: HookRule, executable: Executable): ActionPlan {
         val plan = prepareAction(rule, executable)
         if (rule.condition.isBlank()) return plan
-        val condition = JSONObject(rule.condition)
+        val condition = JsonGuard.parseObject(rule.condition)
         val index = condition.getInt("index")
         require(index in executable.parameterTypes.indices) { "Condition index out of range." }
         val expected = convert(condition.get("equals"), executable.parameterTypes[index])
@@ -309,6 +417,12 @@ internal class CustomHookEngine {
     }
 
     private fun prepareAction(rule: HookRule, executable: Executable): ActionPlan {
+        // A constructor cannot be skipped or made to return a value, even
+        // when a search or a stale cache hands one to a return action.
+        if (executable is Constructor<*>) require(
+            rule.action in setOf(Action.FIELDS, Action.ARGUMENTS, Action.BEFORE)) {
+            "Constructor rules support field and argument actions only."
+        }
         val method = executable as? Method
         val returnType = method?.returnType ?: Void.TYPE
         return when (rule.action) {
@@ -385,12 +499,12 @@ internal class CustomHookEngine {
                 "Instance field $name needs an instance method or constructor."
             }
             resolved.isAccessible = true
-            val parsed = JSONObject("{\"v\":$raw}").get("v")
+            val parsed = JsonGuard.parseObject("{\"v\":$raw}").get("v")
             resolved to convert(parsed, resolved.type)
         }
 
     internal fun parseReplacements(method: Executable, value: String): List<Pair<Int, Any?>> {
-        val json = JSONObject(value)
+        val json = JsonGuard.parseObject(value)
         return json.keys().asSequence().map { key ->
             val index = key.toInt()
             require(index in method.parameterTypes.indices)
@@ -407,7 +521,7 @@ internal class CustomHookEngine {
     }
 
     private fun afterPlan(method: Method, value: String): ActionPlan {
-        val input = JSONObject("{\"result\":$value}").get("result")
+        val input = JsonGuard.parseObject("{\"result\":$value}").get("result")
         val expected = method.returnType
         require(expected != Void.TYPE)
         if (input !is JSONObject) {
@@ -447,16 +561,30 @@ internal class CustomHookEngine {
     private fun integral(value: Any): Long = (value as Number).toString().toLongOrNull()
         ?: throw IllegalArgumentException("Expected an integral number")
 
-    private fun cacheKey(target: XposedModuleInterface.PackageReadyParam, rule: HookRule): String {
-        val app = target.applicationInfo
-        val apkIdentity = (listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()).joinToString("|") { path ->
+    private fun cacheKey(
+        module: XposedModule,
+        target: XposedModuleInterface.PackageReadyParam,
+        rule: HookRule,
+    ): String {
+        // The module's own APK identity stands in for its version: there is
+        // no BuildConfig version in the target process, and any module
+        // update changes the APK file, which must invalidate resolutions
+        // made by older engine code.
+        val moduleIdentity = apkIdentity(runCatching { module.moduleApplicationInfo }.getOrNull())
+        val material = cacheKeyMaterial(target.packageName, apkIdentity(target.applicationInfo),
+            moduleIdentity, rule)
+        val hash = MessageDigest.getInstance("SHA-256").digest(material.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return "studio_method_cache_$hash"
+    }
+
+    private fun apkIdentity(app: ApplicationInfo?): String {
+        val paths = listOfNotNull(app?.sourceDir) + app?.splitSourceDirs.orEmpty()
+        if (paths.isEmpty()) return "unknown"
+        return paths.joinToString("|") { path ->
             val file = File(path)
             "$path:${file.length()}:${file.lastModified()}"
         }
-        val data = "v2|${target.packageName}|$apkIdentity|${rule.json()}"
-        val hash = MessageDigest.getInstance("SHA-256").digest(data.toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return "studio_method_cache_$hash"
     }
 
     /**
@@ -473,7 +601,8 @@ internal class CustomHookEngine {
         ruleIndex: Int,
     ): AtomicFile {
         val slot = MessageDigest.getInstance("SHA-256")
-            .digest("v2|${config.id}|$ruleIndex".toByteArray()).joinToString("") { "%02x".format(it) }
+            .digest("schema=${DynamicCacheRules.SCHEMA}|${config.id}|$ruleIndex".toByteArray())
+            .joinToString("") { "%02x".format(it) }
         return AtomicFile(File(target.applicationInfo.dataDir, "files/umbra-hook-cache/$slot.json"))
     }
 
@@ -481,8 +610,8 @@ internal class CustomHookEngine {
         file: AtomicFile,
         key: String,
         loader: ClassLoader,
-        compiled: CompiledRule,
-    ): List<Executable>? = runCatching {
+        rule: HookRule,
+    ): MethodCache.Entry? = runCatching {
         // The cache lives in the target app's data directory, so its size is
         // bounded before parsing instead of trusting the file.
         val bytes = file.openRead().use { input ->
@@ -496,48 +625,184 @@ internal class CustomHookEngine {
             require(total <= MAX_CACHE_BYTES) { "Method cache is too large." }
             buffer.copyOf(total)
         }
-        val document = JSONObject(String(bytes, Charsets.UTF_8))
-        require(document.getString("identity") == key)
-        val data = document.getJSONArray("methods")
-        require(data.length() in 1..128)
-        val methods = (0 until data.length()).map { i ->
-            val item = data.getJSONObject(i)
-            val owner = Class.forName(item.getString("class"), false, loader)
-            val params = (0 until item.getJSONArray("parameters").length())
-                .map { item.getJSONArray("parameters").getString(it) }
-            if (item.optString("kind") == "constructor") {
-                owner.declaredConstructors.single {
-                    it.parameterTypes.map(Class<*>::getName) == params && compiled.matches(it)
-                }
-            } else {
-                owner.declaredMethods.single { it.name == item.getString("name") &&
-                    it.parameterTypes.map(Class<*>::getName) == params && compiled.matches(it) }
-            }
-        }
-        require(methods.distinct().size == methods.size) { "Method cache contains duplicates." }
-        methods
+        MethodCache.decode(String(bytes, Charsets.UTF_8), key, loader, rule,
+            System.currentTimeMillis())
     }.getOrNull()
 
-    private fun writeCache(file: AtomicFile, key: String, methods: List<Executable>): Boolean =
-        runCatching {
-            val data = JSONArray()
-            methods.forEach { method -> data.put(JSONObject().put("class", method.declaringClass.name)
-                .put("name", method.name)
-                .put("kind", if (method is Constructor<*>) "constructor" else "method")
-                .put("parameters", JSONArray(method.parameterTypes.map { it.name }))) }
-            require(file.baseFile.parentFile?.mkdirs() == true || file.baseFile.parentFile?.isDirectory == true)
-            val bytes = JSONObject().put("identity", key).put("methods", data).toString().toByteArray()
-            require(bytes.size <= MAX_CACHE_BYTES)
-            val output = file.startWrite()
-            try { output.write(bytes); file.finishWrite(output) }
-            catch (error: Exception) { file.failWrite(output); throw error }
-            true
-        }.getOrDefault(false)
+    private fun writeCache(
+        file: AtomicFile,
+        key: String,
+        methods: List<Executable>,
+        completeness: CandidateCompleteness,
+    ): Boolean = writeCacheText(file, MethodCache.encode(key, methods, completeness))
+
+    private fun writeNegativeCache(file: AtomicFile, key: String, failures: Int): Boolean =
+        writeCacheText(file, MethodCache.encodeNegative(key, failures, System.currentTimeMillis()))
+
+    private fun writeCacheText(file: AtomicFile, text: String): Boolean = runCatching {
+        require(file.baseFile.parentFile?.mkdirs() == true || file.baseFile.parentFile?.isDirectory == true)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_CACHE_BYTES)
+        val output = file.startWrite()
+        try { output.write(bytes); file.finishWrite(output) }
+        catch (error: Exception) { file.failWrite(output); throw error }
+        true
+    }.getOrDefault(false)
 
     private fun signature(method: Executable): String = method.declaringClass.name + "." + method.name +
         method.parameterTypes.joinToString(",", "(", ")") { it.name }
 
     private companion object {
         const val MAX_CACHE_BYTES = 64 * 1024
+    }
+}
+
+/** Cache identity material; hashed before it is stored in the target app. */
+internal fun cacheKeyMaterial(
+    packageName: String,
+    apkIdentity: String,
+    moduleIdentity: String,
+    rule: HookRule,
+): String = "schema=${DynamicCacheRules.SCHEMA}|module=$moduleIdentity" +
+    "|package=$packageName|apk=$apkIdentity|rule=${rule.json()}"
+
+/**
+ * Studio method cache document. Pure encode/decode so the semantic
+ * revalidation is unit-testable without Android file APIs.
+ *
+ * A cached entry is trusted only after full revalidation against the rule:
+ * identity and schema, target kind, owner/name constraints the lookup
+ * implies, the compiled matcher, canonical ordering, selection cardinality
+ * and completeness, and prepare-time action validation for every entry.
+ * Anything else is a miss and the rule is searched again. Bytecode-only
+ * evidence (needle text, opcodes) cannot be rechecked without DexKit; it is
+ * bound by the identity, which covers the rule, the target APK and the
+ * module APK.
+ */
+internal object MethodCache {
+    sealed interface Entry {
+        data class Hit(
+            val methods: List<Executable>,
+            val completeness: CandidateCompleteness,
+        ) : Entry
+
+        data class Negative(val failures: Int, val retryAfterMs: Long) : Entry
+    }
+
+    private const val MAX_PARAMETERS = 255
+    private const val CLOCK_SKEW_MS = 5L * 60 * 1000
+
+    fun encode(key: String, methods: List<Executable>, completeness: CandidateCompleteness): String {
+        val data = JSONArray()
+        CandidateSelection.ordered(methods).forEach { method ->
+            data.put(JSONObject().put("class", method.declaringClass.name)
+                .put("name", method.name)
+                .put("kind", if (method is Constructor<*>) "constructor" else "method")
+                .put("parameters", JSONArray(method.parameterTypes.map { it.name })))
+        }
+        return JSONObject().put("identity", key).put("schema", DynamicCacheRules.SCHEMA)
+            .put("completeness", completeness.name).put("methods", data).toString()
+    }
+
+    fun encodeNegative(key: String, failures: Int, nowMs: Long): String {
+        val bounded = failures.coerceIn(1, DynamicCacheRules.NEGATIVE_MAX_FAILURES)
+        return JSONObject().put("identity", key).put("schema", DynamicCacheRules.SCHEMA)
+            .put("negative", true).put("failures", bounded).put("writtenAtMs", nowMs)
+            .put("retryAfterMs", nowMs + DynamicCacheRules.negativeDelayMs(bounded)).toString()
+    }
+
+    fun decode(
+        text: String,
+        key: String,
+        loader: ClassLoader,
+        rule: HookRule,
+        nowMs: Long,
+    ): Entry? = runCatching {
+        val document = JsonGuard.parseObject(text)
+        require(document.getString("identity") == key) { "Cache identity mismatch." }
+        require(document.getInt("schema") == DynamicCacheRules.SCHEMA) { "Cache schema mismatch." }
+        if (document.optBoolean("negative", false)) {
+            val failures = document.getInt("failures")
+            require(failures in 1..DynamicCacheRules.NEGATIVE_MAX_FAILURES)
+            val writtenAt = document.getLong("writtenAtMs")
+            val retryAfter = document.getLong("retryAfterMs")
+            require(writtenAt <= nowMs + CLOCK_SKEW_MS) { "Negative cache is from the future." }
+            require(retryAfter - writtenAt == DynamicCacheRules.negativeDelayMs(failures)) {
+                "Negative cache backoff mismatch."
+            }
+            return@runCatching Entry.Negative(failures, retryAfter)
+        }
+        require(rule.problem() == null) { "Cached rule is no longer valid." }
+        val completeness = CandidateCompleteness.valueOf(document.getString("completeness"))
+        require(completeness != CandidateCompleteness.PARTIAL) { "Partial results are not cacheable." }
+        require(rule.selection == Selection.FIRST || completeness == CandidateCompleteness.COMPLETE) {
+            "Truncated results only prove FIRST."
+        }
+        val data = document.getJSONArray("methods")
+        require(data.length() in 1..CandidateSelection.LIMIT) { "Cached method count out of range." }
+        require(rule.selection == Selection.ALL || data.length() == 1) {
+            "Cached cardinality does not match the selection."
+        }
+        val compiled = CompiledRule(rule)
+        val methods = (0 until data.length()).map { i ->
+            val item = data.getJSONObject(i)
+            val kind = item.getString("kind")
+            require(kind == "method" || kind == "constructor") { "Unknown cached kind." }
+            require((kind == "constructor") == (rule.targetKind == TargetKind.CONSTRUCTOR)) {
+                "Cached kind does not match the rule target."
+            }
+            val className = item.getString("class")
+            val name = item.getString("name")
+            require(className.isNotBlank() && name.isNotBlank())
+            val parameterArray = item.getJSONArray("parameters")
+            require(parameterArray.length() <= MAX_PARAMETERS)
+            val params = (0 until parameterArray.length()).map { parameterArray.getString(it) }
+            require(params.all(String::isNotBlank))
+            val owner = Class.forName(className, false, loader)
+            val executable: Executable = if (kind == "constructor") {
+                require(name == owner.name) { "Cached constructor name mismatch." }
+                owner.declaredConstructors.single {
+                    it.parameterTypes.map(Class<*>::getName) == params
+                }
+            } else {
+                require(name != "<init>" && name != "<clinit>")
+                owner.declaredMethods.single {
+                    it.name == name && it.parameterTypes.map(Class<*>::getName) == params
+                }
+            }
+            require(compiled.matches(executable)) { "Cached method no longer matches the rule." }
+            requireOwnerAndName(rule, executable, loader)
+            // The action must still fit this exact target; a cache must
+            // never resurrect a resolution prepare would now reject.
+            CustomHookEngine().prepare(rule, executable)
+            executable
+        }
+        require(methods.distinct().size == methods.size) { "Method cache contains duplicates." }
+        require(methods == CandidateSelection.ordered(methods)) { "Method cache is not in canonical order." }
+        Entry.Hit(methods, completeness)
+    }.getOrNull()
+
+    private fun requireOwnerAndName(rule: HookRule, executable: Executable, loader: ClassLoader) {
+        when (rule.lookup) {
+            Lookup.EXACT -> {
+                if (rule.targetKind == TargetKind.METHOD) {
+                    require(executable.name == rule.method.trim()) { "Cached name does not match the rule." }
+                }
+                // Exact reflection also finds inherited methods, so the
+                // declaring class may be the owner or one of its supertypes.
+                val owner = Class.forName(typeName(rule.owner), false, loader)
+                require(executable.declaringClass == owner ||
+                    executable.declaringClass.isAssignableFrom(owner)) {
+                    "Cached owner does not match the rule."
+                }
+            }
+            Lookup.CLASS_FIRST ->
+                require(executable.declaringClass.name == typeName(rule.owner)) {
+                    "Cached owner does not match the rule."
+                }
+            // TEXT, SIGNATURE and AUTO (which may resolve through any of
+            // its steps) impose no owner/name constraint to recheck.
+            Lookup.TEXT, Lookup.SIGNATURE, Lookup.AUTO -> Unit
+        }
     }
 }

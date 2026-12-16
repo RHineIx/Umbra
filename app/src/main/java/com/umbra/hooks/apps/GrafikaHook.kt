@@ -12,7 +12,11 @@ import com.google.android.material.tabs.TabLayout
 import com.umbra.hooks.core.BaseDynamicHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import io.github.libxposed.api.XposedInterface
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.result.ClassData
+import org.luckypray.dexkit.result.MethodData
+import java.lang.reflect.Method
 
 @SuppressLint("NewApi")
 class GrafikaHook : BaseDynamicHook() {
@@ -21,12 +25,16 @@ class GrafikaHook : BaseDynamicHook() {
     override val tag = "UMBRA-GRAFIKA"
     override val prefsCacheName = "umbra_grafika_cache"
     override val mayDeferInstallation = true
+    // v2: explicit validated method lists instead of bare class names,
+    // and an ambiguous Pairip match is recorded instead of first-picked;
+    // older caches are invalidated and rediscovered.
+    override val discoveryRulesVersion = 2
     override val successToastMessage = "Umbra: Grafika optimized & patched. Please restart."
 
     @Volatile private var isUiTweaked = false
     private val premiumHookLock = Any()
-    private val pendingPremiumClasses = mutableSetOf<String>()
-    private val hookedPremiumClasses = mutableSetOf<String>()
+    private val pendingPremiumTargets = mutableSetOf<PremiumHookRules.Target>()
+    private val hookedPremiumOwners = mutableSetOf<String>()
     private var applicationInitialized = false
     @Volatile private var tabRemoved = false
 
@@ -53,107 +61,187 @@ class GrafikaHook : BaseDynamicHook() {
     }
 
     override fun performSearchSynchronous(bridge: DexKitBridge, cachePrefs: SharedPreferences) {
-        val premiumTargets = mutableSetOf<String>()
-        var pairipTarget: String? = null
-
-        bridge.findMethod {
+        val nativeMethods = bridge.findMethod {
             matcher {
-                name("nativeIsProActive")
+                name(PremiumHookRules.NATIVE_PRO_METHOD)
                 returnType("boolean")
             }
-        }.firstOrNull()?.let { m ->
-            premiumTargets.add(m.className)
-            logInfo("[SEARCH] Found NativePremiumAccessManager: ${m.className}")
         }
-
-        bridge.findClass {
+        val nativeClasses = nativeMethods.mapNotNull { it.declaredClass }
+            .distinctBy { it.name }
+            .map { it.toEvidence() }
+        val billingClasses = bridge.findClass {
             matcher {
                 usingStrings("ITEM_ALREADY_OWNED", "ITEM_NOT_OWNED")
             }
-        }.firstOrNull()?.let { c ->
-            premiumTargets.add(c.name)
-            logInfo("[SEARCH] Found BillingHelper: ${c.name}")
+        }.map { it.toEvidence() }
+
+        // Both-or-none (see PremiumHookRules.grafikaPremium): a partial
+        // premium state can trip Grafika's native integrity comparison.
+        val premium = PremiumHookRules.grafikaPremium(
+            nativeMethods.map { it.toEvidence() }, nativeClasses, billingClasses
+        )
+        if (premium != null) {
+            logInfo("[SEARCH] Validated premium classes " +
+                premium.joinToString { "${it.owner}(${it.booleanMethods.size})" } + ".")
+        } else {
+            logInfo("[SEARCH] No unique validated premium pair " +
+                "(${nativeMethods.size} native candidates, " +
+                "${billingClasses.size} billing candidates); premium hooks skipped.")
         }
 
-        bridge.findClass {
-            matcher {
-                usingStrings("PAYWALL_INTENT")
-            }
-        }.firstOrNull()?.let { c ->
-            pairipTarget = c.name
-            logInfo("[SEARCH] Found Pairip LicenseClient: ${c.name}")
+        val pairip = PremiumHookRules.grafikaPairip(
+            bridge.findClass {
+                matcher {
+                    usingStrings("PAYWALL_INTENT")
+                }
+            }.map { it.name }
+        )
+        when {
+            pairip.owner != null -> logInfo("[SEARCH] Validated Pairip LicenseClient: ${pairip.owner}")
+            pairip.ambiguous -> logInfo("[SEARCH] Ambiguous Pairip candidates; Pairip hook skipped.")
+            else -> logInfo("[SEARCH] No Pairip candidate; known-name fallback will be tried.")
         }
 
         cachePrefs.edit()
-            .putStringSet(KEY_PREMIUM_TARGETS, premiumTargets)
-            .putString(KEY_PAIRIP_TARGET, pairipTarget)
+            .putStringSet(
+                KEY_PREMIUM_TARGETS,
+                premium?.map { PremiumHookRules.encodeTarget(it) }?.toSet() ?: emptySet()
+            )
+            // "" records ambiguity (hook nothing); a missing value records
+            // "not found" and keeps the exact known-name fallback.
+            .putString(KEY_PAIRIP_TARGET, if (pairip.ambiguous) "" else pairip.owner)
             .apply()
 
         applyHooks(targetClassLoader, cachePrefs)
     }
 
     override fun applyHooks(classLoader: ClassLoader, cachePrefs: SharedPreferences) {
-        val premiumClasses = cachePrefs.getStringSet(KEY_PREMIUM_TARGETS, emptySet()) ?: emptySet()
+        val premiumValues = cachePrefs.getStringSet(KEY_PREMIUM_TARGETS, emptySet()) ?: emptySet()
         val pairipClass = cachePrefs.getString(KEY_PAIRIP_TARGET, null)
 
         // nativeInit checks that Java's premium state matches its native snapshot.
         // Installing the premium hooks before GrafikaApplication.onCreate returns
         // can make that check fail and open AppIntegrityActivity.
-        synchronized(premiumHookLock) {
-            pendingPremiumClasses.addAll(premiumClasses)
-            if (applicationInitialized) {
-                installPremiumHooks(classLoader)
-            } else {
-                logInfo("[INTEGRITY] Premium hooks deferred until app initialization completes.")
+        val targets = if (premiumValues.isEmpty()) emptyList()
+            else PremiumHookRules.decodeTargets(premiumValues, maxTargets = 2)
+        if (targets == null) {
+            logInfo("[WARN] Cached premium targets failed validation; not hooking.")
+        } else if (targets.isNotEmpty()) {
+            synchronized(premiumHookLock) {
+                pendingPremiumTargets.addAll(targets)
+                if (applicationInitialized) {
+                    installPremiumHooks(classLoader)
+                } else {
+                    logInfo("[INTEGRITY] Premium hooks deferred until app initialization completes.")
+                }
             }
         }
 
-        val targetPairip = pairipClass ?: "com.pairip.licensecheck.LicenseClient"
+        when {
+            pairipClass == "" ->
+                logInfo("[WARN] Pairip match was ambiguous at discovery; not hooking.")
+            else -> installPairipHooks(
+                classLoader, pairipClass ?: "com.pairip.licensecheck.LicenseClient"
+            )
+        }
+    }
+
+    private fun installPairipHooks(classLoader: ClassLoader, pairipClass: String) {
+        val selected: List<Method>
         try {
-            val clazz = classLoader.loadClass(targetPairip)
-            clazz.declaredMethods.forEach { m ->
-                if (m.name.contains("checkLicense", ignoreCase = true) ||
-                    m.name.contains("Paywall", ignoreCase = true) ||
-                    m.name.contains("ErrorDialog", ignoreCase = true)) {
-                    // Returning null from a primitive-returning method
-                    // would throw inside Grafika; only neutralize
-                    // void/reference methods, force boolean ones false.
-                    if (m.returnType == Void.TYPE ||
-                        m.returnType == Boolean::class.javaPrimitiveType ||
-                        !m.returnType.isPrimitive) {
-                        val replacement: Any? =
-                            if (m.returnType == Boolean::class.javaPrimitiveType) false else null
-                        registerHook(xposedModule.hook(m).intercept { replacement })
-                    }
-                }
+            val clazz = classLoader.loadClass(pairipClass)
+            val declared = clazz.declaredMethods.toList()
+            val evidence = declared.map { method ->
+                PremiumHookRules.MethodEvidence(
+                    owner = clazz.name,
+                    name = method.name,
+                    params = method.parameterTypes.map { it.name },
+                    returns = when (method.returnType) {
+                        Void.TYPE -> "void"
+                        Boolean::class.javaPrimitiveType -> "boolean"
+                        else -> method.returnType.name
+                    },
+                    modifiers = method.modifiers,
+                )
             }
-            logInfo("[SUCCESS] Pairip integrity checks neutralized.")
+            val chosen = PremiumHookRules.pairipMethods(evidence)
+            if (chosen == null) {
+                logInfo("[WARN] Pairip methods in $pairipClass absent or implausibly many; not hooking.")
+                return
+            }
+            val chosenSet = chosen.toSet()
+            selected = declared.filterIndexed { index, _ -> evidence[index] in chosenSet }
         } catch (e: Throwable) {
             logInfo("[WARN] Pairip LicenseClient not found. Assuming removed or fully obfuscated.")
+            return
+        }
+        val pending = mutableListOf<XposedInterface.HookHandle>()
+        try {
+            for (method in selected) {
+                // Returning null from a primitive-returning method would
+                // throw inside Grafika; the rules already limited this to
+                // void/boolean/reference returns.
+                val replacement: Any? =
+                    if (method.returnType == Boolean::class.javaPrimitiveType) false else null
+                pending.add(xposedModule.hook(method).intercept { replacement })
+            }
+            pending.forEach(::registerHook)
+            logInfo("[SUCCESS] Pairip integrity checks neutralized (${selected.size} methods).")
+        } catch (t: Throwable) {
+            pending.asReversed().forEach { runCatching { it.unhook() } }
+            logError("[WARN] Pairip hook installation failed; rolled back.", t)
         }
     }
 
+    /** Caller must hold [premiumHookLock]. All classes or none. */
     private fun installPremiumHooks(classLoader: ClassLoader) {
-        var hookedPremiumMethods = 0
-        for (className in pendingPremiumClasses - hookedPremiumClasses) {
-            try {
-                val clazz = classLoader.loadClass(className)
-                clazz.declaredMethods.forEach { m ->
-                    if (m.returnType == Boolean::class.javaPrimitiveType && m.parameterTypes.isEmpty()) {
-                        try {
-                            val hookHandle = xposedModule.hook(m).intercept { true }
-                            registerHook(hookHandle)
-                            hookedPremiumMethods++
-                        } catch (_: Exception) {}
+        val targets = pendingPremiumTargets.filter { it.owner !in hookedPremiumOwners }
+        if (targets.isEmpty()) return
+        val resolved: List<Method>
+        try {
+            resolved = targets.flatMap { target ->
+                val clazz = classLoader.loadClass(target.owner)
+                target.booleanMethods.map { name ->
+                    clazz.getDeclaredMethod(name).also { method ->
+                        require(PremiumHookRules.eligibleBooleanShape(
+                            method.modifiers, method.parameterCount,
+                            method.returnType == Boolean::class.javaPrimitiveType
+                        )) { "Unexpected shape for ${target.owner}.$name" }
                     }
                 }
-                hookedPremiumClasses.add(className)
-            } catch (e: Exception) {
-                logError("[WARN] Failed to hook premium class: $className", e)
             }
+        } catch (t: Throwable) {
+            logError("[WARN] Premium classes did not resolve as validated; not hooking.", t)
+            return
         }
-        logInfo("[SUCCESS] Aggressive Premium state forced. Hooked $hookedPremiumMethods methods.")
+        val pending = mutableListOf<XposedInterface.HookHandle>()
+        try {
+            for (method in resolved) {
+                pending.add(xposedModule.hook(method).intercept { true })
+            }
+            pending.forEach(::registerHook)
+            hookedPremiumOwners.addAll(targets.map { it.owner })
+            logInfo("[SUCCESS] Validated premium state forced on ${resolved.size} methods " +
+                "across ${targets.size} classes.")
+        } catch (t: Throwable) {
+            pending.asReversed().forEach { runCatching { it.unhook() } }
+            logError("[WARN] Premium hook installation failed; rolled back.", t)
+        }
     }
+
+    private fun MethodData.toEvidence() = PremiumHookRules.MethodEvidence(
+        owner = className,
+        name = name,
+        params = paramTypeNames,
+        returns = returnTypeName,
+        modifiers = modifiers,
+    )
+
+    private fun ClassData.toEvidence() = PremiumHookRules.ClassEvidence(
+        name = name,
+        methods = methods.map { it.toEvidence() },
+    )
 
     override fun onPackageLoaded(classLoader: ClassLoader) {
         hookApplicationInitialization(classLoader)

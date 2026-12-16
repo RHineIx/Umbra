@@ -14,43 +14,86 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 
+/**
+ * Synced means LSPosed actually holds the desired snapshot: [applied] is
+ * only set after a committed remote-preferences write or read back from
+ * LSPosed, and [desired] must have encoded successfully. Two nulls (never
+ * confirmed + encode failed over the runtime limits) are not a sync.
+ */
+internal fun isSnapshotSynced(applied: String?, desired: String?): Boolean =
+    applied != null && desired != null && applied == desired
+
+internal enum class ConfigStatus {
+    WAITING, OFFLINE, SYNCED, OUT_OF_SCOPE, SYNC_FAILED, SYNCING, NOT_SYNCED,
+    OFF_IN_SCOPE, OFF_NEEDS_SCOPE,
+}
+
+internal fun configStatus(
+    pending: Boolean, connected: Boolean, selected: Boolean, inScope: Boolean,
+    synced: Boolean, syncFailed: Boolean, busy: Boolean,
+): ConfigStatus = when {
+    pending -> ConfigStatus.WAITING
+    !connected -> ConfigStatus.OFFLINE
+    selected && inScope && synced -> ConfigStatus.SYNCED
+    selected && !inScope -> ConfigStatus.OUT_OF_SCOPE
+    selected && syncFailed -> ConfigStatus.SYNC_FAILED
+    selected && busy -> ConfigStatus.SYNCING
+    selected -> ConfigStatus.NOT_SYNCED
+    inScope -> ConfigStatus.OFF_IN_SCOPE
+    else -> ConfigStatus.OFF_NEEDS_SCOPE
+}
+
+/**
+ * [synced] and [syncError] are computed once for the whole library by the
+ * caller: encoding the runtime snapshot validates and serializes every
+ * config, so it must not run per card.
+ */
 @Composable
-internal fun ConfigActions(model: StudioLibrary, item: HookConfig) {
-    val inScope = model.scope?.containsAll(item.targets()) == true
+internal fun ConfigActions(
+    model: StudioLibrary, item: HookConfig, inScope: Boolean,
+    synced: Boolean, syncError: String?,
+) {
     val pending = model.awaiting == item.id
-    // Encoding validates and serializes every config; do it once per
-    // library change, not on every recomposition of every card.
-    val desired = remember(model.configs) {
-        runCatching { RuntimeSnapshot.encode(model.configs) }.getOrNull()
-    }
-    val synced = model.applied == desired
     val active = item.selected && inScope && synced
     val canAct = !model.busy && model.connected
 
-    Caption(when {
-        pending -> "Waiting for approval in LSPosed…"
-        !model.connected -> "Framework offline"
-        active -> "Enabled · synced to LSPosed · restart app to install"
-        item.selected && !inScope -> "Enabled · some target apps are outside scope"
-        item.selected -> "Activation incomplete"
-        inScope -> "Off · in scope"
-        else -> "Off · scope approval required"
+    Caption(when (configStatus(pending, model.connected, item.selected, inScope,
+        synced, syncError != null, model.busy)) {
+        ConfigStatus.WAITING -> stringResource(R.string.studio_status_waiting)
+        ConfigStatus.OFFLINE -> stringResource(R.string.studio_status_offline)
+        ConfigStatus.SYNCED -> stringResource(R.string.studio_status_synced)
+        ConfigStatus.OUT_OF_SCOPE -> stringResource(R.string.studio_status_out_of_scope)
+        ConfigStatus.SYNC_FAILED -> stringResource(R.string.studio_status_sync_failed, syncError.orEmpty())
+        ConfigStatus.SYNCING -> stringResource(R.string.studio_status_syncing)
+        ConfigStatus.NOT_SYNCED -> stringResource(R.string.studio_status_not_synced)
+        ConfigStatus.OFF_IN_SCOPE -> stringResource(R.string.studio_status_off_in_scope)
+        ConfigStatus.OFF_NEEDS_SCOPE -> stringResource(R.string.studio_status_off_needs_scope)
     })
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            pending -> OutlinedButton(onClick = model::cancelRequest) { Text("Cancel request") }
-            active -> FilledTonalButton(enabled = !model.busy, onClick = { model.enable(item, false) }) { Text("Disable") }
+            pending -> OutlinedButton(onClick = model::cancelRequest) {
+                Text(stringResource(R.string.studio_cancel_request))
+            }
+            active -> FilledTonalButton(enabled = !model.busy, onClick = { model.enable(item, false) }) {
+                Text(stringResource(R.string.studio_disable))
+            }
             !item.selected -> Button(enabled = canAct, onClick = { model.enable(item, true) }) {
-                Text(if (!inScope) "Request scope & enable" else "Enable")
+                Text(stringResource(
+                    if (!inScope) R.string.studio_request_scope_and_enable else R.string.studio_enable))
             }
         }
         if (item.selected && !active && !pending)
-            TextButton(enabled = !model.busy, onClick = { model.enable(item, false) }) { Text("Disable") }
-        TextButton(enabled = !model.busy, onClick = { model.edit(item) }) { IconLabel(R.drawable.tb_pencil, "Edit rules") }
+            TextButton(enabled = !model.busy, onClick = { model.enable(item, false) }) {
+                Text(stringResource(R.string.studio_disable))
+            }
+        TextButton(enabled = !model.busy, onClick = { model.edit(item) }) {
+            IconLabel(R.drawable.tb_pencil, stringResource(R.string.studio_edit_rules))
+        }
     }
 }
 
@@ -67,11 +110,11 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
     val granted = model.scope.orEmpty().map { pkg -> installed.find { it.second == pkg } ?: (pkg to pkg) }
     val choices = (granted + installed).distinctBy { it.second }
         .filter { it.first.contains(query, true) || it.second.contains(query, true) }
-    AlertDialog(onDismissRequest = close, title = { Text("App scope") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.studio_app_scope)) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Find installed app", query, { query = it })
-            if (!model.connected) Caption("Enable Umbra in LSPosed to request access.")
-            if (choices.isEmpty()) Caption(if (model.busy) "Loading apps…" else "No matching launcher apps.")
+            Field(stringResource(R.string.studio_find_installed_app), query, { query = it })
+            if (!model.connected) Caption(stringResource(R.string.studio_enable_lsposed_scope))
+            if (choices.isEmpty()) Caption(stringResource(if (model.busy) R.string.studio_loading_apps else R.string.studio_no_matching_launcher))
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(choices, key = { it.second }) { (label, pkg) ->
                     val granted = model.scope?.contains(pkg) == true
@@ -80,22 +123,24 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(label, style = MaterialTheme.typography.titleSmall)
                             Caption(pkg)
-                            if (pkg in BUILT_IN_SCOPE) Caption("Built-in Umbra tweak target — removing it disables that tweak too.")
+                            if (pkg in BUILT_IN_SCOPE) Caption(stringResource(R.string.studio_builtin_target_note))
                         }
                         when {
-                            granted -> TextButton(enabled = !model.busy, onClick = { removing = pkg }) { Text("Remove") }
-                            pending -> TextButton(onClick = model::cancelRequest) { Text("Cancel") }
-                            else -> TextButton(enabled = model.connected && !model.busy, onClick = { model.addPackage(pkg) }) { Text("Add") }
+                            granted -> TextButton(enabled = !model.busy, onClick = { removing = pkg }) { Text(stringResource(R.string.action_remove)) }
+                            pending -> TextButton(onClick = model::cancelRequest) { Text(stringResource(R.string.action_cancel)) }
+                            else -> TextButton(enabled = model.connected && !model.busy, onClick = { model.addPackage(pkg) }) { Text(stringResource(R.string.studio_add)) }
                         }
                     }
                 }
             }
-            if (model.awaiting != null) Caption("Check the LSPosed notification to approve access.")
+            if (model.awaiting != null) Caption(stringResource(R.string.studio_check_lsposed_notification))
             model.message?.let { Caption(it) }
         }
-    }, confirmButton = { TextButton(onClick = close) { Text("Done") } })
+    }, confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.action_done)) } })
     removing?.let { pkg ->
-        Confirm("Remove app from scope?", "Custom hooks will stop in this app after restart. Other targeted apps stay enabled.", "Remove", { removing = null }) {
+        Confirm(stringResource(R.string.studio_remove_scope_title),
+            stringResource(R.string.studio_remove_scope_body),
+            stringResource(R.string.action_remove), { removing = null }) {
             removing = null
             model.removePackage(pkg)
         }

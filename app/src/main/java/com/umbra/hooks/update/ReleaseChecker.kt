@@ -1,6 +1,6 @@
 package com.umbra.hooks.update
 
-import org.json.JSONObject
+import com.umbra.hooks.studio.JsonGuard
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -35,23 +35,27 @@ internal object ReleaseChecker {
                     }
                     output.toString(Charsets.UTF_8.name())
                 }
-                val release = JSONObject(body)
+                val release = JsonGuard.parseObject(body)
                 val update = UpdateRules.available(currentVersion, release.getString("tag_name"),
                     release.getBoolean("draft"), release.getBoolean("prerelease"))
                 val assets = release.optJSONArray("assets")
-                val matches = if (update == null || assets == null) emptyList() else
+                val candidates = if (update == null || assets == null) emptyList() else
                     (0 until assets.length()).mapNotNull { index ->
                         val asset = assets.optJSONObject(index) ?: return@mapNotNull null
                         val url = UpdateRules.downloadUrl(update.tag, asset.optString("name"),
                             asset.optString("browser_download_url"))
                             ?.takeIf { asset.optString("state") == "uploaded" && asset.optLong("size") > 0 }
                             ?: return@mapNotNull null
-                        val digest = asset.optString("digest")
-                            .removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
-                        url to digest
-                    }.distinct()
-                val match = matches.singleOrNull()
-                Result(update?.copy(downloadUrl = match?.first, sha256 = match?.second))
+                        url to UpdateRules.parseDigest(asset.optString("digest"))
+                    }
+                // Fail closed: a release whose asset has no usable digest is
+                // not offered at all, rather than downloaded unverified. The
+                // cost is a suppressed prompt (cached like "up to date")
+                // until the asset carries a digest; checking GitHub manually
+                // still works.
+                val verified = UpdateRules.selectVerified(candidates)
+                Result(if (update != null && verified != null)
+                    update.copy(downloadUrl = verified.first, sha256 = verified.second) else null)
             } finally {
                 connection.disconnect()
             }

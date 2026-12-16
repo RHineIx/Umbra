@@ -121,8 +121,12 @@ fun UmbraScreen(
         expansion.animateTo(target, tween(duration, easing = CubicBezierEasing(.3f, 0f, .1f, 1f)))
     }
     val homeScrollState = rememberScrollState()
-    val fraction = expansion.value
     val progress = remember(expansion) { { expansion.value } }
+    // Reading expansion.value here would recompose the whole screen on
+    // every animation frame. The reveal itself reads progress() in the
+    // layout/layer phases; composition only needs the boolean edge so
+    // the settings card stays composed while it collapses.
+    val revealing by remember(expansion) { derivedStateOf { expansion.value > 0f } }
     if (editingSpacebar) {
         SpacebarSettingsScreen(
             initial = SpacebarSettings(initialSpacebarEnabled, SpacebarIcon.fromId(initialSpacebarIcon),
@@ -154,7 +158,7 @@ fun UmbraScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             StatusCard(state, version, expanded, progress, { expanded = !expanded }, onDeveloperClick, onUpdateClick)
-            if (expanded || fraction > 0f) {
+            if (expanded || revealing) {
                 RevealHeight(progress, slideFromBehind = true,
                     modifier = Modifier.testTag("module_settings").graphicsLayer { alpha = .3f + .7f * progress() }) {
                     Card(
@@ -215,8 +219,8 @@ fun UmbraScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Custom hooks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Create rules and manage configurations", style = MaterialTheme.typography.bodySmall,
+                        Text(stringResource(R.string.studio_custom_hooks), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.studio_custom_hooks_summary), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
@@ -271,6 +275,9 @@ private fun StatusCard(
     val background = Color(evaluator.evaluate(activeFraction, inactiveContainer.toArgb(), activeContainer.toArgb()) as Int)
     val foreground = Color(evaluator.evaluate(activeFraction, colors.onErrorContainer.toArgb(), colors.onPrimaryContainer.toArgb()) as Int)
     val expansionLabel = stringResource(if (expanded) R.string.status_expanded else R.string.status_collapsed)
+    // Same edge-only read as the settings reveal: progress() itself is
+    // consumed by RevealHeight in the layout phase.
+    val detailsRevealing by remember(progress) { derivedStateOf { progress() > 0f } }
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().zIndex(1f).testTag("module_status").semantics { stateDescription = expansionLabel },
@@ -285,12 +292,14 @@ private fun StatusCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     if (state.isServiceActive) stringResource(R.string.desc_module_running_format,
-                        state.frameworkName ?: "Unknown", state.frameworkVersion ?: "Unknown",
-                        state.frameworkVersionCode?.takeIf { it > 0 }?.toString() ?: "Unknown")
+                        state.frameworkName ?: stringResource(R.string.unknown_value),
+                        state.frameworkVersion ?: stringResource(R.string.unknown_value),
+                        state.frameworkVersionCode?.takeIf { it > 0 }?.toString()
+                            ?: stringResource(R.string.unknown_value))
                     else stringResource(R.string.desc_module_enable_reboot),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                if (expanded || progress() > 0f) {
+                if (expanded || detailsRevealing) {
                     RevealHeight(progress, modifier = Modifier.testTag("module_details")) {
                         Column(Modifier.padding(top = 16.dp).alpha(.9f)) {
                             Text(stringResource(R.string.developer_info),

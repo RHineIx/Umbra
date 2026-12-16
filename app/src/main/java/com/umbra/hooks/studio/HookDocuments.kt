@@ -25,6 +25,46 @@ internal enum class TargetKind(val label: String) {
     METHOD("Method"), CONSTRUCTOR("Constructor")
 }
 
+/**
+ * Depth bound checked on the raw text before any untrusted JSON (catalog,
+ * import, draft, library, runtime snapshot, method cache, rule fragments)
+ * reaches the recursive org.json parser. A deeply nested document is
+ * rejected with a plain [IllegalArgumentException] instead of overflowing
+ * the parser stack. Brackets inside strings do not count.
+ */
+internal object JsonGuard {
+    const val MAX_DEPTH = 64
+
+    fun check(text: String) {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (char in text) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> inString = false
+                }
+            } else when (char) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth++
+                    require(depth <= MAX_DEPTH) { "JSON is nested too deeply (over $MAX_DEPTH levels)." }
+                }
+                '}', ']' -> if (depth > 0) depth--
+            }
+        }
+    }
+
+    fun parseObject(text: String): JSONObject {
+        check(text)
+        return JSONObject(text)
+    }
+
+    fun parseObjectOrNull(text: String): JSONObject? = runCatching { parseObject(text) }.getOrNull()
+}
+
 private fun isIdentifier(name: String): Boolean {
     if (name.isEmpty() || !Character.isJavaIdentifierStart(name.codePointAt(0))) return false
     return name.codePoints().allMatch { Character.isJavaIdentifierPart(it) && !Character.isIdentifierIgnorable(it) }
@@ -69,7 +109,7 @@ internal data class HookRule(
             action !in setOf(Action.FIELDS, Action.ARGUMENTS, Action.BEFORE))
             return "Constructor rules support field and argument actions only; a constructor cannot be skipped or replaced."
         if (condition.isNotBlank()) {
-            val parsed = runCatching { JSONObject(condition) }.getOrNull()
+            val parsed = JsonGuard.parseObjectOrNull(condition)
                 ?: return "Enter the condition as a JSON object."
             val index = parsed.optInt("index", -1)
             if (!parsed.has("equals") || index < 0 ||
@@ -82,12 +122,12 @@ internal data class HookRule(
                 val name = trimmed.substringBefore('=', "")
                 val assigned = trimmed.substringAfter('=', "")
                 !isIdentifier(name) || assigned.isEmpty() ||
-                    runCatching { JSONObject("{\"v\":$assigned}").get("v") }
+                    runCatching { JsonGuard.parseObject("{\"v\":$assigned}").get("v") }
                         .map { it is JSONObject || it is JSONArray }.getOrDefault(true)
             }))
             return "Enter one field=value assignment per line (true, false, number, \"text\" or null)."
         if (action == Action.ARGUMENTS || action == Action.BEFORE) {
-            val args = runCatching { JSONObject(value) }.getOrNull() ?: return "Enter a JSON object of argument values."
+            val args = JsonGuard.parseObjectOrNull(value) ?: return "Enter a JSON object of argument values."
             if (args.keys().asSequence().any { key ->
                 (key.toIntOrNull() ?: -1) < 0 || (count.isNotEmpty() && key.toInt() >= count.toInt()) ||
                     args.get(key) is JSONObject || args.get(key) is JSONArray
@@ -156,7 +196,7 @@ internal data class HookRule(
         val allowedFlags = listOf("public", "protected", "private", "static", "final")
         private val primitives = setOf("void","V","boolean","Z","int","I","long","J","short","S","byte","B","char","C","float","F","double","D")
         private fun validAfterValue(input: String): Boolean = runCatching {
-            val wrapper = JSONObject("{\"result\":$input}")
+            val wrapper = JsonGuard.parseObject("{\"result\":$input}")
             val result = wrapper.get("result")
             result !is JSONArray && (result !is JSONObject ||
                 (result.optString("class").isNotBlank() && result.optJSONArray("args") != null &&

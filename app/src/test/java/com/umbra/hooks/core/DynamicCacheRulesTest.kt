@@ -42,4 +42,23 @@ class DynamicCacheRulesTest {
             assertNotEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",DynamicCacheRules.sha256(f))
         } finally { f.delete() }
     }
+
+    @Test fun negativeCacheBackoffDoublesToCap() {
+        assertEquals(DynamicCacheRules.NEGATIVE_BASE_MS, DynamicCacheRules.negativeDelayMs(1))
+        assertEquals(DynamicCacheRules.NEGATIVE_BASE_MS * 2, DynamicCacheRules.negativeDelayMs(2))
+        assertEquals(DynamicCacheRules.NEGATIVE_BASE_MS * 4, DynamicCacheRules.negativeDelayMs(3))
+        assertEquals(DynamicCacheRules.NEGATIVE_MAX_MS, DynamicCacheRules.negativeDelayMs(20))
+        assertEquals(DynamicCacheRules.NEGATIVE_MAX_MS,
+            DynamicCacheRules.negativeDelayMs(DynamicCacheRules.NEGATIVE_MAX_FAILURES))
+        try {
+            DynamicCacheRules.negativeDelayMs(0)
+            throw AssertionError("Zero failures accepted")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun negativeCacheActivityWindow() {
+        assertTrue(DynamicCacheRules.negativeActive(2_000, 1_999))
+        assertFalse(DynamicCacheRules.negativeActive(2_000, 2_000))
+        assertFalse(DynamicCacheRules.negativeActive(2_000, 2_001))
+    }
 }

@@ -16,6 +16,28 @@ internal object DynamicCacheRules {
             name.orEmpty(), updated.toString(), baseHash,
             splitHashes.sorted().joinToString(",")).joinToString(":")
 
+    /**
+     * Negative-cache backoff: a search that selected nothing is not retried
+     * on every process start. The delay doubles per consecutive failure,
+     * from 30 minutes up to a 24-hour cap, so a rule that starts matching
+     * (or a transient scan failure) recovers without user action.
+     */
+    const val NEGATIVE_BASE_MS = 30L * 60 * 1000
+    const val NEGATIVE_MAX_MS = 24L * 60 * 60 * 1000
+    const val NEGATIVE_MAX_FAILURES = 32
+
+    fun negativeDelayMs(failures: Int): Long {
+        require(failures >= 1) { "Negative cache needs at least one failure." }
+        var delay = NEGATIVE_BASE_MS
+        repeat(minOf(failures - 1, NEGATIVE_MAX_FAILURES)) {
+            delay = minOf(delay * 2, NEGATIVE_MAX_MS)
+        }
+        return delay
+    }
+
+    /** True while [retryAfterMs] is still in the future at [nowMs]. */
+    fun negativeActive(retryAfterMs: Long, nowMs: Long): Boolean = retryAfterMs > nowMs
+
     fun hasTargets(values: Map<String, *>): Boolean = values.any { (key, value) ->
         key != BUILD_KEY && key != NEGATIVE_KEY && key != "app_version" && when (value) {
             is String -> value.isNotBlank()

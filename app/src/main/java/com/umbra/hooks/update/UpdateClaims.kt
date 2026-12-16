@@ -16,7 +16,10 @@ internal object UpdateClaims {
         return when (method) {
             "claim" -> {
                 val result = UpdateRepository.check(ctx) ?: return status("check_failed_or_throttled")
-                val update = result.update ?: return status("up_to_date")
+                val found = result.update ?: return status("up_to_date")
+                // Defense in depth: never prompt for an update that has no
+                // verified asset URL and digest to download against.
+                val update = UpdateRules.verified(found) ?: return status("release_unavailable")
                 if (UpdateRepository.wasShown(ctx, update.tag)) return status("already_shown")
                 val now = SystemClock.elapsedRealtime()
                 if (lease?.let { it.expires > now } == true) return status("claimed_by_another_activity")

@@ -80,6 +80,25 @@ internal object GooglePlayRules {
         return Mapping(p,c)
     }
 
+    data class FileStat(val path: String, val length: Long, val lastModified: Long)
+
+    /**
+     * Cheap identity fingerprint the content hash is memoized against,
+     * same trust model as the Gboard/base-engine memos: any real update
+     * changes version, lastUpdateTime, or a file's length/mtime and
+     * forces a rehash. Includes [SCHEMA] so a rules change rehashes too.
+     */
+    fun identityStat(code: Long, name: String?, updated: Long, files: List<FileStat>): String =
+        (listOf(SCHEMA.toString(), code.toString(), name.orEmpty(), updated.toString()) +
+            files.map { "${it.path}:${it.length}:${it.lastModified}" }).joinToString("|")
+
+    /** Exact-build cache key. Format unchanged from the inline
+     *  construction it replaced, so existing cached mappings stay valid. */
+    fun identityKey(code: Long, name: String?, updated: Long,
+                    baseHash: String, splitHashes: List<String>): String =
+        listOf(SCHEMA.toString(), code.toString(), name.orEmpty(), updated.toString(),
+            baseHash, splitHashes.sorted().joinToString(",")).joinToString(":")
+
     fun reviewed(versionCode: Long, versionName: String?, baseSha256: String): Mapping? {
         if (versionCode != 85441140L || versionName != "54.4.11-34 [0] [PR] 1025789771" ||
             baseSha256 != "77c13c4f0e0de1fdbaf1afea11cdd2dde8f913255137b92d45738a43040ba1f7") return null

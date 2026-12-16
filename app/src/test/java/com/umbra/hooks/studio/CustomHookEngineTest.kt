@@ -44,8 +44,10 @@ class CustomHookEngineTest {
         assertTrue(engine.matches(rule, method))
         assertFalse(engine.matches(rule.copy(consecutive = false), method))
         assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.UNIQUE), listOf(method)))
-        assertTrue(engine.select(rule.copy(selection = Selection.UNIQUE), listOf(method, method)).isEmpty())
-        assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.INDEX, index = "1"), listOf(method, method)))
+        // Canonical selection dedupes first: the same method twice is one candidate.
+        assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.UNIQUE), listOf(method, method)))
+        val other = Target::class.java.getDeclaredMethod("flag")
+        assertEquals(listOf(method), engine.select(rule.copy(selection = Selection.INDEX, index = "1"), listOf(other, method)))
     }
 
     @Test fun actionsRespectReturnTypesAndArgumentRanges() {
@@ -222,5 +224,74 @@ class CustomHookEngineTest {
             targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{}").problem())
         assertTrue(HookRule(name = "x", owner = Widget::class.java.name,
             targetKind = TargetKind.CONSTRUCTOR, action = Action.SKIP).problem() != null)
+    }
+
+    @Test fun constructorActionsAreRejectedInPrepare() {
+        class Widget(val label: String)
+        val constructor = Widget::class.java.declaredConstructors.single()
+        for (action in listOf(Action.SKIP, Action.NULL, Action.TRUE, Action.FALSE,
+            Action.INT, Action.TEXT, Action.AFTER)) {
+            try {
+                engine.prepare(HookRule(action = action, value = "1"), constructor)
+                throw AssertionError("$action was accepted for a constructor")
+            } catch (_: IllegalArgumentException) { }
+        }
+        // Field and argument actions stay valid on constructors.
+        engine.prepare(HookRule(action = Action.BEFORE, value = "{\"0\":\"patched\"}"), constructor)
+        engine.prepare(HookRule(action = Action.ARGUMENTS, value = "{}"), constructor)
+    }
+
+    @Test fun loggingFailuresAreIsolatedAndHitsCountOnlyWithListener() {
+        safelyLog { throw IllegalStateException("log sink failed") }
+        safelyLog { throw LinkageError("log sink unavailable") }
+        var ran = false
+        safelyLog { ran = true }
+        assertTrue(ran)
+
+        val silent = HitCounter(enabled = false)
+        assertEquals(null, silent.next())
+        assertEquals(0L, silent.count)
+        val counting = HitCounter(enabled = true)
+        assertEquals(1L, counting.next())
+        assertEquals(2L, counting.next())
+        assertEquals(2L, counting.count)
+    }
+
+    @Test fun truncatedResultsRejectPositionalSelections() {
+        val flag = Target::class.java.getDeclaredMethod("flag")
+        val truncated = CandidateSelection.result(List(129) { flag },
+            CandidateCompleteness.COMPLETE)
+        assertEquals(CandidateCompleteness.TRUNCATED, truncated.completeness)
+        val partial129 = CandidateResult(List(129) { flag }, CandidateCompleteness.TRUNCATED)
+        for (selection in listOf(Selection.LAST, Selection.INDEX, Selection.UNIQUE, Selection.ALL)) {
+            try {
+                CandidateSelection.select(
+                    HookRule(selection = selection, index = "0"), partial129)
+                throw AssertionError("$selection accepted truncated results")
+            } catch (_: TooManyMatchesException) { }
+        }
+        // FIRST of an ordered truncated prefix is still the true first.
+        assertEquals(listOf(flag), CandidateSelection.select(
+            HookRule(selection = Selection.FIRST), partial129))
+        // Unresolved candidates make even FIRST unprovable.
+        try {
+            CandidateSelection.select(HookRule(selection = Selection.FIRST),
+                CandidateResult(listOf(flag), CandidateCompleteness.PARTIAL))
+            throw AssertionError("FIRST accepted partial results")
+        } catch (_: TooManyMatchesException) { }
+        // The engine helper applies the same bound at 129 candidates.
+        try {
+            engine.select(HookRule(selection = Selection.LAST), List(129) { flag })
+            throw AssertionError("LAST accepted 129 candidates")
+        } catch (_: TooManyMatchesException) { }
+    }
+
+    @Test fun candidateOrderingIsCanonical() {
+        val workInt = Target::class.java.getDeclaredMethod("work", Int::class.javaPrimitiveType)
+        val workString = Target::class.java.getDeclaredMethod("work", String::class.java)
+        val flag = Target::class.java.getDeclaredMethod("flag")
+        val ordered = CandidateSelection.ordered(listOf(workString, flag, workInt, flag))
+        assertEquals(ordered.sortedBy { RuleSearch.descriptor(it) }, ordered)
+        assertEquals(3, ordered.size)
     }
 }

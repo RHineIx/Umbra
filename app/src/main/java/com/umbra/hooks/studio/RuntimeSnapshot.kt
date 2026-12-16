@@ -23,10 +23,25 @@ internal object RuntimeSnapshot {
         return document
     }
 
+    /** A snapshot with nothing enabled; decoding it installs no hooks. */
+    fun empty(): String = encode(emptyList())
+
+    /**
+     * For disabling/removing: if the remaining enabled set no longer fits
+     * the runtime limits (64 configurations / 512 rules / 256 KB) or is
+     * invalid, push an empty snapshot instead of refusing the disable and
+     * leaving the old hooks live. Enabling keeps using strict [encode] so
+     * the user sees why the new configuration cannot go live. Callers that
+     * compare against [encode] still see a mismatch, so a synced indicator
+     * stays honest: empty was applied, the desired set was not.
+     */
+    fun encodeOrEmpty(configs: List<HookConfig>): String =
+        runCatching { encode(configs) }.getOrElse { empty() }
+
     fun decode(document: String?): List<HookConfig> {
         if (document.isNullOrEmpty()) return emptyList()
         require(document.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Runtime configuration is too large." }
-        val root = JSONObject(document)
+        val root = JsonGuard.parseObject(document)
         require(root.getInt("schemaVersion") == 1) { "Unsupported runtime configuration version." }
         val array = root.getJSONArray("configs")
         require(array.length() <= MAX_CONFIGS) { "Too many runtime configurations." }

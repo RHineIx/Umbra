@@ -37,6 +37,24 @@ class GboardRulesTest {
             assertNotEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",GboardRules.sha256(file))
         } finally { file.delete() }
     }
+    @Test fun identityStatFormatAndSensitivity() {
+        val files = listOf(
+            GboardRules.FileStat("/data/base.apk", 100, 200),
+            GboardRules.FileStat("/data/split.apk", 300, 400),
+        )
+        // Format locked: existing identity memos must stay valid.
+        assertEquals("7|99|/data/base.apk:100:200|/data/split.apk:300:400",
+            GboardRules.identityStat(7, 99, files))
+        val stat = GboardRules.identityStat(7, 99, files)
+        assertEquals(stat, GboardRules.identityStat(7, 99, files))
+        assertNotEquals(stat, GboardRules.identityStat(8, 99, files))
+        assertNotEquals(stat, GboardRules.identityStat(7, 100, files))
+        assertNotEquals(stat, GboardRules.identityStat(7, 99,
+            listOf(files[0].copy(length = 101), files[1])))
+        assertNotEquals(stat, GboardRules.identityStat(7, 99,
+            listOf(files[0], files[1].copy(lastModified = 401))))
+        assertNotEquals(stat, GboardRules.identityStat(7, 99, listOf(files[0])))
+    }
     @Test fun smallClipboardLimits() {
         assertEquals(0,GboardRules.timestampSize(0,1))
         assertEquals(5,GboardRules.timestampSize(1,1))
