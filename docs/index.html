@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Umbra documentation: custom hooks, Find method, actions, JSON format, limits, and logs.">
+<meta name="description" content="Umbra: custom hooks for Android apps. Find method, actions, catalog, JSON format, limits, and logs.">
 <meta name="theme-color" content="#0a0a0b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230a0a0b'/%3E%3Cpath d='M50 12l9 29 30 1-24 18 8 29-23-17-23 17 8-29-24-18 30-1z' fill='%23f4f4f5'/%3E%3C/svg%3E">
-<title>Umbra documentation</title>
+<title>Umbra</title>
 <style>
   :root{
     color-scheme:dark;
@@ -38,21 +38,23 @@
   header{position:sticky;top:0;z-index:10;background:rgba(10,10,11,.9);
     backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
     border-bottom:1px solid var(--line)}
-  header .shell{display:flex;align-items:center;gap:16px;min-height:58px}
-  .brand{display:flex;align-items:center;gap:10px;color:var(--text);
-    text-decoration:none;font-weight:700;font-size:1.05rem;min-height:44px}
-  .mark{width:28px;height:28px;border-radius:8px;background:#f4f4f5;color:#0a0a0b;
-    display:grid;place-items:center;font-size:1rem;line-height:1;flex:none}
-  nav{margin-left:auto;display:flex;gap:2px;flex-wrap:wrap;justify-content:flex-end}
-  nav a{color:var(--muted);text-decoration:none;font-size:.92rem;padding:9px 11px;
-    border-radius:9px;min-height:44px;display:inline-flex;align-items:center}
+  header .shell{display:flex;align-items:center;gap:18px;min-height:56px}
+  .brand{color:var(--text);text-decoration:none;font-weight:750;
+    font-size:1.08rem;letter-spacing:-.02em;flex:none}
+  nav{margin-left:auto;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch}
+  nav::-webkit-scrollbar{display:none}
+  nav a{color:var(--muted);text-decoration:none;font-size:.92rem;padding:8px 11px;
+    border-radius:999px;white-space:nowrap}
   nav a:hover{color:var(--text);background:var(--surface-2)}
-  @media(max-width:760px){nav a{padding:9px 7px;font-size:.86rem}}
+  @media(max-width:760px){
+    header .shell{gap:12px;min-height:52px}
+    nav{margin-left:0;flex:1}
+    nav a{padding:7px 9px;font-size:.87rem}
+  }
 
-  .hero{padding:54px 0 40px;border-bottom:1px solid var(--line)}
-  .eyebrow{color:var(--faint);font-size:.78rem;font-weight:650;
-    letter-spacing:.14em;text-transform:uppercase;margin-bottom:12px}
-  h1{font-size:clamp(2.3rem,7vw,3.7rem);margin-bottom:16px}
+  .hero{padding:46px 0 36px;border-bottom:1px solid var(--line)}
+  h1{font-size:clamp(2rem,6vw,3rem);margin-bottom:14px}
   .lead{color:var(--muted);font-size:clamp(1.02rem,2.4vw,1.18rem);
     line-height:1.6;max-width:62ch;margin-bottom:26px}
   .actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
@@ -62,10 +64,8 @@
   .button.primary{background:#fff;border-color:#fff;color:#0a0a0b}
   .button:hover{background:var(--surface)}
   .button.primary:hover{background:#e4e4e7}
-  .reqs{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0}
-  .reqs li{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-    font-size:.79rem;color:var(--muted);border:1px solid var(--line);
-    background:var(--surface);border-radius:999px;padding:6px 12px}
+  .reqs{color:var(--faint);font-size:.92rem;margin:0}
+  .reqs strong{color:var(--muted);font-weight:650}
 
   main{padding-bottom:16px}
   section{padding:46px 0 6px;scroll-margin-top:72px}
@@ -149,8 +149,8 @@
 
 <header>
   <div class="shell">
-    <a class="brand" href="#top"><span class="mark" aria-hidden="true">&#9733;</span>Umbra</a>
-    <nav aria-label="Documentation sections">
+    <a class="brand" href="#top">Umbra</a>
+    <nav aria-label="Sections">
       <a href="#find-method">Find method</a>
       <a href="#actions">Actions</a>
       <a href="#catalog">Catalog</a>
@@ -162,19 +162,14 @@
 
 <div class="hero">
   <div class="shell">
-    <p class="eyebrow">Umbra &middot; Documentation</p>
-    <h1>Precise hooks, clearly documented.</h1>
-    <p class="lead">Umbra is a lightweight Android Xposed module. Its Custom hooks library lets you define method and constructor rules for apps in your LSPosed scope, preview how each rule matches, import and export configurations as JSON, and read runtime evidence from the logs.</p>
+    <h1>Custom hooks for Android apps</h1>
+    <p class="lead">Umbra is an Xposed module. Create a configuration, add rules for methods or constructors, test each rule, then enable it for the apps you choose. You can import and export configurations as JSON.</p>
     <div class="actions">
-      <a class="button primary" href="#find-method">Find method guide</a>
+      <a class="button primary" href="#find-method">Find method</a>
       <a class="button" href="#catalog">Add the catalog</a>
       <a class="button" href="https://github.com/RHineIx/Umbra/releases">Download APK</a>
     </div>
-    <ul class="reqs" aria-label="Requirements">
-      <li>Android 8.0+</li>
-      <li>ARM64</li>
-      <li>LSPosed / Xposed API 102</li>
-    </ul>
+    <p class="reqs"><strong>Requires</strong> Android 8.0 or later &middot; ARM64 &middot; LSPosed with Xposed API 102</p>
   </div>
 </div>
 
@@ -182,8 +177,8 @@
 
   <section id="overview">
     <p class="label">01 &middot; Overview</p>
-    <h2>From a rule to a running hook</h2>
-    <p class="intro">A configuration is a library item. Review it first, enable it deliberately, then restart the target app so the rules install in a fresh process.</p>
+    <h2>How it works</h2>
+    <p class="intro">Create a configuration, test its rules, enable it, then restart the target app.</p>
     <ol class="steps">
       <li><span class="num">1</span><div>
         <h3>Choose the target</h3>
@@ -206,7 +201,7 @@
   <section id="find-method">
     <p class="label">02 &middot; Rule editor</p>
     <h2>Find method</h2>
-    <p class="intro">First choose the target kind, then how Umbra should find it. Pick the narrowest button that fits the evidence you actually have.</p>
+    <p class="intro">Choose Method or Constructor, then choose how Umbra finds it. Use the most specific option you can.</p>
 
     <div class="grid">
       <article class="card">
@@ -378,7 +373,7 @@
   </section>
 
   <section id="limits-logs">
-    <p class="label">06 &middot; Boundaries &amp; evidence</p>
+    <p class="label">06 &middot; Limits &amp; logs</p>
     <h2>Limits and logs</h2>
     <ul class="plain">
       <li><strong>Supported surface.</strong> Java methods and constructors found through reflection or DexKit. The action set changes results, arguments, or fields; it does not directly inject or restyle views.</li>
@@ -406,7 +401,7 @@
 
 <footer>
   <div class="shell">
-    <p><strong style="color:var(--text)">Umbra</strong> &middot; Documentation</p>
+    <p><strong style="color:var(--text)">Umbra</strong></p>
     <nav aria-label="Project links">
       <a href="https://github.com/RHineIx/Umbra">Repository</a>
       <a href="https://github.com/RHineIx/Umbra/releases">Releases</a>
