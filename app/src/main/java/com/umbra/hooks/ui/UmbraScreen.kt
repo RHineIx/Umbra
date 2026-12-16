@@ -81,6 +81,8 @@ fun UmbraScreen(
     saveSpacebarSettings: (SpacebarSettings) -> Boolean = { false },
     onUpdateClick: (AppUpdate) -> Unit = {},
     onStudioClick: () -> Unit = {},
+    onClearCache: (String) -> Unit = {},
+    onClearAllCaches: () -> Unit = {},
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var lastAutoExpandedTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -98,6 +100,8 @@ fun UmbraScreen(
     var initialLimit by rememberSaveable { mutableIntStateOf(10) }
     var initialDays by rememberSaveable { mutableIntStateOf(3) }
     var editingSpacebar by rememberSaveable { mutableStateOf(false) }
+    // Package awaiting cache-clear confirmation; "" means clear-all.
+    var clearCacheTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var initialSpacebarEnabled by rememberSaveable { mutableStateOf(false) }
     var initialSpacebarIcon by rememberSaveable { mutableIntStateOf(SpacebarIcon.GOOGLE.id) }
     var initialSpacebarCustomImage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -173,6 +177,23 @@ fun UmbraScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f))
                         SettingRow(R.string.title_hide_icon, R.string.desc_hide_icon, state.isIconHidden,
                             true, onHideIconChanged)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = state.isServiceActive, role = Role.Button) { clearCacheTarget = "" }
+                                .padding(horizontal = 24.dp, vertical = 16.dp)
+                                .alpha(if (state.isServiceActive) 1f else .45f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(stringResource(R.string.clear_all_caches), style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.clear_all_caches_summary), Modifier.padding(top = 2.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(painterResource(R.drawable.tb_trash), contentDescription = null,
+                                modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
@@ -191,6 +212,10 @@ fun UmbraScreen(
                         initialDays = days
                         editing = true
                     }
+                }
+                GboardActionRow(R.drawable.tb_trash, R.string.clear_cache,
+                    R.string.clear_cache_summary, state.isServiceActive) {
+                    clearCacheTarget = ScopePackages.GBOARD
                 }
                 GboardActionRow(R.drawable.ic_spacebar, R.string.spacebar_icon_title,
                     R.string.gboard_spacebar_summary, gboardEnabled) {
@@ -212,6 +237,10 @@ fun UmbraScreen(
                 tag = "google_play",
             ) {
                 GooglePlaySettingsContent(playScope)
+                GboardActionRow(R.drawable.tb_trash, R.string.clear_cache,
+                    R.string.clear_cache_summary, state.isServiceActive) {
+                    clearCacheTarget = ScopePackages.GOOGLE_PLAY
+                }
             }
             Spacer(Modifier.height(16.dp))
             Surface(onClick = onStudioClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
@@ -239,10 +268,44 @@ fun UmbraScreen(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    otherHooks.forEach { hook -> OtherHookRow(hook, state.scopeStatus(hook.packageName)) }
+                    otherHooks.forEach { hook ->
+                        OtherHookRow(hook, state.scopeStatus(hook.packageName), state.isServiceActive) {
+                            clearCacheTarget = hook.packageName
+                        }
+                    }
                 }
             }
         }
+    }
+    clearCacheTarget?.let { target ->
+        val appName = when (target) {
+            ScopePackages.GBOARD -> stringResource(R.string.title_gboard)
+            ScopePackages.GOOGLE_PLAY -> stringResource(R.string.billing_title)
+            ScopePackages.PYDROID -> stringResource(R.string.title_pydroid)
+            ScopePackages.GRAFIKA -> stringResource(R.string.title_grafika)
+            ScopePackages.SHOWLY -> stringResource(R.string.title_showly)
+            else -> target
+        }
+        AlertDialog(
+            onDismissRequest = { clearCacheTarget = null },
+            title = { Text(stringResource(
+                if (target.isEmpty()) R.string.clear_all_caches_confirm_title
+                else R.string.clear_cache_confirm_title)) },
+            text = { Text(stringResource(
+                if (target.isEmpty()) R.string.clear_all_caches_confirm_body
+                else R.string.clear_cache_confirm_body, appName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    clearCacheTarget = null
+                    if (target.isEmpty()) onClearAllCaches() else onClearCache(target)
+                }) { Text(stringResource(R.string.clear_cache)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearCacheTarget = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
     if (editing) {
         ClipboardSettingsSheet(initialLimit, initialDays, { editing = false }, canSave = gboardEnabled) { limit, days ->
@@ -474,7 +537,7 @@ private fun ExpandableHookCard(
 }
 
 @Composable
-private fun OtherHookRow(hook: HookItem, scope: ScopeStatus) {
+private fun OtherHookRow(hook: HookItem, scope: ScopeStatus, canClearCache: Boolean, onClearCache: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -487,6 +550,13 @@ private fun OtherHookRow(hook: HookItem, scope: ScopeStatus) {
             val description = scope.description(hook.descriptionResId)
             Text(stringResource(description), style = MaterialTheme.typography.bodySmall,
                 color = scopeDescriptionColor(description))
+            TextButton(onClick = onClearCache, enabled = canClearCache,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
+                Icon(painterResource(R.drawable.tb_trash), contentDescription = null,
+                    modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.clear_cache))
+            }
         }
     }
 }

@@ -75,6 +75,24 @@ internal object GooglePlayDiscovery {
         return GooglePlayRules.decode(prefs.getString("mapping",null))
     }
 
+    /** Clear generation last honoured in this store, 0 when none. */
+    @JvmStatic fun storedClearGeneration(context: Context): Long =
+        context.getSharedPreferences(CACHE,Context.MODE_PRIVATE)
+            .getLong(com.umbra.hooks.core.CacheClearRules.STORED_GENERATION_KEY, 0L)
+
+    /**
+     * User cache-clear request: empty the whole mapping store in place —
+     * cached mapping and identity memo alike, nothing retained — and
+     * record the generation so the wipe happens exactly once. Identity
+     * is then recomputed (rehash) and discovery reruns; a reviewed build
+     * still installs its reviewed mapping, since that needs no cache.
+     */
+    @JvmStatic fun clearAll(context: Context, generation: Long) {
+        context.getSharedPreferences(CACHE,Context.MODE_PRIVATE).edit().clear()
+            .putLong(com.umbra.hooks.core.CacheClearRules.STORED_GENERATION_KEY, generation)
+            .commit()
+    }
+
     /** Drop the cached mapping only; the identity memo stays, so the
      *  rediscovery that follows does not rehash on the next start. */
     @JvmStatic fun clear(context: Context) {

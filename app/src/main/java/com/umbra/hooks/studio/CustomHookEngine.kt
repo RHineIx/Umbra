@@ -91,6 +91,32 @@ internal class CustomHookEngine {
     private val handles = mutableListOf<XposedInterface.HookHandle>()
 
     fun install(module: XposedModule, target: XposedModuleInterface.PackageReadyParam): Boolean {
+        // User cache-clear request, honoured before any cached method is
+        // read — and even when no configuration is currently enabled, so
+        // clearing a disabled config's cache still works. Main process
+        // only, like orphan cleanup, to avoid cross-process races; a
+        // secondary process may use the stale cache until the main
+        // process next starts and performs the wipe.
+        if (isMainProcess(target.packageName)) {
+            runCatching {
+                val requested = PrefsManager.requestedClearGeneration(module, target.packageName)
+                val dir = File(target.applicationInfo.dataDir, "files/umbra-hook-cache")
+                val marker = File(dir, CLEAR_MARKER_FILE)
+                val stored = marker.takeIf { it.isFile }
+                    ?.readText()?.trim()?.toLongOrNull() ?: 0L
+                if (com.umbra.hooks.core.CacheClearRules.shouldClear(requested, stored)) {
+                    dir.listFiles()?.forEach { file ->
+                        if (file.name != CLEAR_MARKER_FILE) file.delete()
+                    }
+                    dir.mkdirs()
+                    marker.writeText(requested.toString())
+                    safelyLog {
+                        module.log(Log.INFO, StudioDiagnostics.TAG,
+                            "[${target.packageName}] [CACHE] Cleared by user request; rediscovering.")
+                    }
+                }
+            }
+        }
         val document = try {
             module.getRemotePreferences(Constants.PREFS_FILE).getString(Constants.KEY_CUSTOM_HOOKS_CONFIG, null)
         } catch (error: Exception) {
@@ -654,6 +680,10 @@ internal class CustomHookEngine {
 
     private companion object {
         const val MAX_CACHE_BYTES = 64 * 1024
+
+        /** Clear generation last honoured; not a .json slot, so orphan
+         *  cleanup leaves it alone. */
+        const val CLEAR_MARKER_FILE = ".umbra-clear-generation"
     }
 }
 
