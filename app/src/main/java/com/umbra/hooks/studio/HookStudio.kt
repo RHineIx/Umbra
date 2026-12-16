@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -13,6 +16,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.umbra.hooks.R
 import com.umbra.hooks.ui.clearFocusOnBackground
@@ -34,6 +42,8 @@ import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
@@ -168,11 +178,42 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
     }
 }
 
+
+@Composable
+private fun CapsuleTabs(tabs: List<String>, selected: String, select: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val index = tabs.indexOf(selected).coerceAtLeast(0)
+    val slide by animateFloatAsState(index.toFloat(), tween(340, easing = FastOutSlowInEasing), label = "Tab capsule")
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(50), color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
+            val capsuleWidth = maxWidth / tabs.size
+            Box(Modifier.width(capsuleWidth).height(42.dp)
+                .offset { IntOffset((capsuleWidth * slide).roundToPx(), 0) }
+                .background(colors.primaryContainer, RoundedCornerShape(50)))
+            Row(Modifier.fillMaxWidth()) {
+                tabs.forEach { label ->
+                    val active = label == selected
+                    val tint by animateColorAsState(
+                        if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        tween(260), label = "Tab label")
+                    Box(Modifier.weight(1f).height(42.dp)
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { select(label) },
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = tint, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
-    var query by rememberSaveable { mutableStateOf("") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -185,17 +226,11 @@ private fun LibraryPage(model: StudioLibrary) {
         exporting = null
     }
     Column(Modifier.fillMaxSize()) {
-        val tabs = listOf("Library", "Sources")
-        PrimaryTabRow(selectedTabIndex = tabs.indexOf(tab).coerceAtLeast(0)) {
-            tabs.forEach { label ->
-                Tab(selected = tab == label, onClick = { tab = label }, text = { Text(label) })
-            }
-        }
+        CapsuleTabs(listOf("Library", "Sources"), tab) { tab = it }
         Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
-            val filtered = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
-            val items = filtered
+            val items = model.configs
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,10 +240,9 @@ private fun LibraryPage(model: StudioLibrary) {
                             onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
                     }
                 }
-                if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
                 if (items.isEmpty()) item { StudioCard {
-                    StudioTitle(if (query.isBlank()) "Your library is empty" else "No matches")
-                    Caption(if (query.isBlank()) "Import a JSON file or create your first configuration." else "Try another name or package.")
+                    StudioTitle("Your library is empty")
+                    Caption("Import a JSON file or create your first configuration.")
                 } }
                 items(items, key = { it.id }) { item ->
                     StudioCard {
@@ -283,32 +317,79 @@ private fun LibraryPage(model: StudioLibrary) {
 }
 
 @Composable
+private fun SourceIcon(@androidx.annotation.DrawableRes icon: Int) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(44.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
 private fun SourcesPage(model: StudioLibrary) {
     var address by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var remove by rememberSaveable { mutableStateOf<String?>(null) }
+    val colors = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { StudioCard {
             StudioTitle("Add a source")
-            Field("HTTPS catalog URL", address, { address = it })
-            Button(enabled = address.isNotBlank() && !model.busy, onClick = { model.source(address.trim()) }) { Text("Load catalog") }
-            Caption("Catalogs are fetched on request. Importing opens a draft for review.")
+            Caption("Load a catalog of ready-made configurations.")
+            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+                shape = RoundedCornerShape(14.dp), label = { Text("HTTPS catalog URL") },
+                leadingIcon = { Icon(painterResource(R.drawable.tb_link), contentDescription = null, modifier = Modifier.size(20.dp)) })
+            Button(enabled = address.isNotBlank() && !model.busy, modifier = Modifier.fillMaxWidth(),
+                onClick = { model.source(address.trim()) }) { IconLabel(R.drawable.tb_download, "Load catalog") }
+            Caption("Catalogs are fetched on request. Importing opens a draft for review, nothing is enabled automatically.")
+        } }
+        if (model.catalogs.isEmpty()) item { StudioCard {
+            StudioTitle("No sources yet")
+            Caption("Add a catalog URL above to browse configurations you can import.")
         } }
         model.catalogs.forEach { source ->
             item(key = source.url) { StudioCard {
-                StudioTitle(source.name)
-                Caption(source.url)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) { Text("Entries (${source.entries.size})") }
-                    TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) { Text("Refresh") }
-                    TextButton(enabled = !model.busy, onClick = { remove = source.url }) { Text("Remove") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        StudioTitle(source.name)
+                        Text(source.url.removePrefix("https://"), style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer) {
+                        Text("${source.entries.size}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSecondaryContainer)
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) {
+                        Text(if (expanded == source.url) "Hide entries" else "Entries")
+                        Spacer(Modifier.width(6.dp))
+                        Icon(painterResource(R.drawable.tb_chevron_down), contentDescription = null,
+                            modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = if (expanded == source.url) 180f else 0f))
+                    }
+                    TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) {
+                        IconLabel(R.drawable.tb_refresh, "Refresh")
+                    }
+                    TextButton(enabled = !model.busy, onClick = { remove = source.url },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                        IconLabel(R.drawable.tb_trash, "Remove")
+                    }
                 }
             } }
             if (expanded == source.url) items(source.entries, key = { it.url }) { entry ->
                 StudioCard {
-                    StudioTitle(entry.name)
-                    Caption((listOf(entry.version) + entry.packages).joinToString(" · "))
-                    OutlinedButton(enabled = !model.busy, onClick = { model.openEntry(entry) }) { Text("Import configuration") }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        entry.packages.firstOrNull()?.let { AppIcon(it) }
+                            ?: SourceIcon(R.drawable.tb_apps)
+                        Column(Modifier.weight(1f)) {
+                            StudioTitle(entry.name)
+                            Caption(entry.packages.joinToString("\n"))
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
+                            Text("v${entry.version}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        }
+                    }
+                    FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
+                        onClick = { model.openEntry(entry) }) { IconLabel(R.drawable.tb_file_import, "Import configuration") }
                 }
             }
         }
