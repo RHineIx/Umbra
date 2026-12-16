@@ -89,7 +89,6 @@ input[readonly]{border-style:dashed;color:var(--on-container)}
 
     <div class="actions">
       <button class="primary" id="submit" disabled>Continue on GitHub</button>
-      <button class="ghost" id="sample" type="button">Fill a sample</button>
     </div>
     <p class="note">You need a free GitHub account to send the request. Nothing is published until a maintainer approves it.</p>
   </div>
@@ -147,10 +146,6 @@ drop.addEventListener('click',()=>file.click());
 drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)read(f);});
 file.addEventListener('change',()=>{if(file.files[0])read(file.files[0]);});
 function read(f){f.text().then(t=>{$('json').value=t;autofill();});}
-$('sample').addEventListener('click',()=>{
-  $('json').value=JSON.stringify({format:'umbra.hooks',schemaVersion:1,name:'Example Pro',packages:['com.example.app'],author:'RHineIx',testedAppVersion:'1.0',description:'Sample configuration.',rules:[{name:'Pro',lookup:'EXACT',targetKind:'METHOD',owner:'Lcom/example/Feature;',method:'isEnabled',returnType:'Z',selection:'UNIQUE',action:'TRUE'}]},null,2);
-  autofill();
-});
 $('submit').addEventListener('click',()=>{
   if(!validate())return;
   const params=new URLSearchParams({
