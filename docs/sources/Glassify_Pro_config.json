@@ -9,6 +9,7 @@
     {
       "name": "Pro user",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "isProUser",
       "needle": "",
@@ -29,6 +30,7 @@
     {
       "name": "Pro mode",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "isAppInProMode",
       "needle": "",
@@ -49,6 +51,7 @@
     {
       "name": "Play secure",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "isPlaySecure",
       "needle": "",
@@ -69,6 +72,7 @@
     {
       "name": "Exclusive widgets",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "isExclusiveWidgetUnlocked",
       "needle": "",
@@ -89,6 +93,7 @@
     {
       "name": "Component1 Pro",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "component1",
       "needle": "",
@@ -109,6 +114,7 @@
     {
       "name": "Component2 Secure",
       "lookup": "EXACT",
+      "targetKind": "METHOD",
       "owner": "Ljz4;",
       "method": "component2",
       "needle": "",
@@ -124,6 +130,27 @@
       "action": "TRUE",
       "value": "",
       "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "SecureModel Constructor (Update-proof)",
+      "lookup": "TEXT",
+      "targetKind": "CONSTRUCTOR",
+      "owner": "",
+      "method": "",
+      "needle": "unlockedExclusiveWidgetIds",
+      "parameters": "Z\nZ\nLjava/util/Set;",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "BEFORE",
+      "value": "{\"0\":true,\"1\":true}",
+      "count": "3",
       "opcodes": ""
     }
   ]
