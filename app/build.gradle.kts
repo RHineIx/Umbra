@@ -23,7 +23,7 @@ android {
             ?: 34203
         versionName = project.findProperty("APP_VERSION_NAME")?.toString()
             ?: System.getenv("APP_VERSION_NAME")
-            ?: "3.12.3"
+            ?: "3.13.0"
 
         ndk {
             abiFilters.add("arm64-v8a")

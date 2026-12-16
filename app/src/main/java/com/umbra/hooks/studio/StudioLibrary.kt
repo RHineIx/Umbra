@@ -55,6 +55,13 @@ internal data class Catalog(val url: String, val name: String, val entries: List
     }
 }
 
+private data class LoadedLibrary(
+    val items: List<HookConfig>,
+    val sources: List<Catalog>,
+    val journal: String?,
+    val defaultSourceDismissed: Boolean,
+)
+
 private const val documentLimit = 512 * 1024
 private fun InputStream.readDocument(limit: Int = documentLimit): String {
     val buffer = ByteArray(8192)
@@ -87,6 +94,9 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         private set
     var catalogs by mutableStateOf(emptyList<Catalog>())
         private set
+    // Set when the user explicitly removes the built-in catalog source;
+    // a dismissed default is never seeded again.
+    private var defaultSourceDismissed = false
     var loaded by mutableStateOf(false)
         private set
     var busy by mutableStateOf(false)
@@ -280,7 +290,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun load() = work(quiet = true) {
-        val (items, sources, journal) = withContext(Dispatchers.IO) {
+        val (items, sources, journal, dismissed) = withContext(Dispatchers.IO) {
             val json = try { library.openRead().use { JsonGuard.parseObject(it.readDocument(8 * 1024 * 1024)) } }
                 catch (e: FileNotFoundException) { if (library.baseFile.exists()) throw e else JSONObject() }
             val items = json.optJSONArray("configs") ?: JSONArray()
@@ -308,12 +318,44 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             }
             if (skipped > 0) message =
                 "$skipped damaged library entr${if (skipped == 1) "y was" else "ies were"} skipped. The rest loaded normally."
-            Triple(savedItems, savedSources, json.optString("pendingSnapshot").takeIf(String::isNotEmpty))
+            LoadedLibrary(savedItems, savedSources,
+                json.optString("pendingSnapshot").takeIf(String::isNotEmpty),
+                json.optBoolean("defaultSourceDismissed", false))
         }
         pendingSnapshot = journal
         configs = items
         catalogs = sources
+        defaultSourceDismissed = dismissed
         loaded = true
+        if (DefaultCatalog.shouldSeed(sources.map(Catalog::url), dismissed)) {
+            // Seed the built-in catalog so Sources is useful on first
+            // run. It starts as an empty placeholder and fills in from
+            // the background refresh below; offline it simply stays
+            // empty until the user refreshes it.
+            val placeholder = Catalog.read(DefaultCatalog.URL, JSONObject()
+                .put("schemaVersion", 1)
+                .put("provider", JSONObject().put("name", DefaultCatalog.NAME))
+                .put("configs", JSONArray()))
+            persist(configs, listOf(placeholder))
+        }
+        if (catalogs.any { DefaultCatalog.isDefault(it.url) && it.entries.isEmpty() }) {
+            refreshDefaultSource()
+        }
+    }
+
+    /** Best-effort background fill of the built-in source; never blocks the UI. */
+    private fun refreshDefaultSource() {
+        viewModelScope.launch {
+            val fresh = runCatching {
+                withContext(Dispatchers.IO) { Catalog.read(DefaultCatalog.URL, fetch(DefaultCatalog.URL)) }
+            }.getOrNull() ?: return@launch
+            // The user may have removed it, or another operation may be
+            // writing the library, while the fetch was in flight.
+            if (busy || catalogs.none { DefaultCatalog.isDefault(it.url) }) return@launch
+            runCatching {
+                persist(configs, catalogs.map { if (DefaultCatalog.isDefault(it.url)) fresh else it })
+            }
+        }
     }
 
     private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>, journal: String? = pendingSnapshot) {
@@ -323,7 +365,8 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             val sourcesJson = JSONArray()
             sources.forEach { sourcesJson.put(JSONObject().put("url", it.url).put("document", it.document)) }
             val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson)
-                .put("pendingSnapshot", journal).toString().toByteArray()
+                .put("pendingSnapshot", journal)
+                .put("defaultSourceDismissed", defaultSourceDismissed).toString().toByteArray()
             require(bytes.size <= 8 * 1024 * 1024) { "Library storage limit reached." }
             val stream = library.startWrite()
             try { stream.write(bytes); library.finishWrite(stream) }
@@ -431,11 +474,17 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun source(url: String) = work {
         val source = withContext(Dispatchers.IO) { Catalog.read(url, fetch(url)) }
-        persist(configs, catalogs.filterNot { it.url == url } + source)
+        if (DefaultCatalog.isDefault(url)) defaultSourceDismissed = false
+        persist(configs, catalogs.filterNot {
+            it.url.trim().trimEnd('/').equals(url.trim().trimEnd('/'), ignoreCase = true)
+        } + source)
         message = "Catalog refreshed."
     }
 
-    fun removeSource(source: Catalog) = work { persist(configs, catalogs - source) }
+    fun removeSource(source: Catalog) = work {
+        if (DefaultCatalog.isDefault(source.url)) defaultSourceDismissed = true
+        persist(configs, catalogs - source)
+    }
 
     fun openEntry(entry: CatalogEntry) = work {
         val item = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }

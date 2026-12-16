@@ -222,6 +222,24 @@ private fun CapsuleTabs(tabs: List<Pair<String, String>>, selected: String, sele
     }
 }
 
+/**
+ * Opens the catalog submit page pre-filled with this configuration. Very
+ * large configurations would overflow a safe URL length, so those are
+ * copied to the clipboard and the empty page opens for pasting instead.
+ */
+private fun submitToCatalog(context: android.content.Context, item: HookConfig, model: StudioLibrary) {
+    val json = item.json().toString()
+    val url = SubmitLink.build(json)
+    if (url == null) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(item.name, json))
+        model.message = context.getString(R.string.studio_submit_too_large)
+    }
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url ?: SubmitLink.PAGE)))
+    }.onFailure { model.message = context.getString(R.string.studio_no_browser) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryPage(model: StudioLibrary) {
@@ -282,6 +300,9 @@ private fun LibraryPage(model: StudioLibrary) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.studio_export_json)) }, onClick = {
                                         menu = null; exporting = item.id; save.launch(item.name.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(64) + ".json")
                                     })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.studio_submit_catalog)) },
+                                        leadingIcon = { Icon(painterResource(R.drawable.tb_upload), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                        onClick = { menu = null; submitToCatalog(context, item, model) })
                                     DropdownMenuItem(text = { Text(stringResource(R.string.clear_cache)) }, onClick = { menu = null; clearingCache = item.id })
                                     DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { menu = null; deleting = item.id })
                                 }

@@ -56,7 +56,7 @@ input[readonly]{border-style:dashed;color:var(--on-container)}
     <label>Configuration JSON</label>
     <div class="drop" id="drop">
       <strong>Choose the exported .json file</strong> or drop it here<br>
-      <span style="font-size:13px">In Umbra: Library → ⋮ → Export JSON</span>
+      <span style="font-size:13px">In Umbra: Library → ⋮ → Submit to catalog, or Export JSON and choose the file</span>
       <input type="file" id="file" accept=".json,application/json" hidden>
     </div>
     <div style="height:12px"></div>
@@ -146,6 +146,20 @@ drop.addEventListener('click',()=>file.click());
 drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)read(f);});
 file.addEventListener('change',()=>{if(file.files[0])read(file.files[0]);});
 function read(f){f.text().then(t=>{$('json').value=t;autofill();});}
+// Pre-fill from the app: Library -> Submit to catalog opens this page with
+// ?config=<urlencoded minified json> (author/tested/description optional).
+(function prefillFromLink(){
+  const params=new URLSearchParams(location.search);
+  const config=params.get('config');
+  if(config){
+    $('json').value=config;
+    autofill();
+  }
+  if(params.get('author'))$('author').value=params.get('author');
+  if(params.get('tested'))$('tested').value=params.get('tested');
+  if(params.get('description'))$('desc').value=params.get('description');
+  if(config||params.get('author')||params.get('tested')||params.get('description'))validate();
+})();
 $('submit').addEventListener('click',()=>{
   if(!validate())return;
   const params=new URLSearchParams({
