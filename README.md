@@ -28,3 +28,7 @@ For custom hook diagnostics, enable **LSP Logs** in Umbra, restart the target ap
 Read the [Custom hooks web guide](docs/index.html) for setup, lookup modes, actions, JSON examples, limits, and troubleshooting. The page is self-contained and can be served with GitHub Pages from the `docs/` directory.
 
 Built with Kotlin, Compose, libxposed and DexKit.
+
+## Catalog configurations
+
+Ready-made configurations are published in the [official catalog](https://rhineix.github.io/Umbra/sources/catalog.json). To add yours, either fill in the [submission form](https://github.com/RHineIx/Umbra/issues/new?template=add-config.yml) or open a pull request — see [CONTRIBUTING.md](CONTRIBUTING.md). Every submission is reviewed before it is published.

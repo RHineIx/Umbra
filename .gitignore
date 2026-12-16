@@ -35,3 +35,5 @@ app/keystore.jks
 keystore.properties
 release_artifacts/
 **/mapping.txt
+
+__pycache__/
