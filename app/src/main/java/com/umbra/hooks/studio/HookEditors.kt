@@ -59,19 +59,21 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
             items(config.rules.size) { i ->
                 val rule = config.rules[i]
                 StudioCard {
-                    StudioTitle(rule.name)
-                    Caption("${rule.lookup.label} · ${rule.action.label}")
-                    Caption(ruleStatus(config, rule))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { model.ruleIndex = i; model.rule = rule }) { Text("Edit") }
-                        TextButton(onClick = { removing = i }) { Text("Remove") }
-                        Spacer(Modifier.weight(1f))
-                        Text(if (rule.enabled) "On" else "Off")
+                        Column(Modifier.weight(1f)) {
+                            StudioTitle(rule.name)
+                            Caption("${rule.lookup.label} · ${rule.action.label}" +
+                                if (rule.enabled) "" else " · Disabled")
+                        }
                         Switch(rule.enabled, { enabled ->
                             model.draft = config.copy(rules = config.rules.mapIndexed { index, item ->
                                 if (index == i) item.copy(enabled = enabled) else item
                             })
                         })
+                    }
+                    Row {
+                        TextButton(onClick = { model.ruleIndex = i; model.rule = rule }) { Text("Edit") }
+                        TextButton(onClick = { removing = i }) { Text("Remove") }
                     }
                 }
             }
@@ -113,10 +115,11 @@ internal fun ConfigEditor(model: StudioLibrary, config: HookConfig) {
     }
 }
 
+
 private fun ruleStatus(config: HookConfig, rule: HookRule): String = when {
-    !rule.enabled -> "Rule disabled · not installed"
-    config.selected -> "Enabled in library · scope and sync state are shown on the configuration card"
-    else -> "Saved in library · enable to install"
+    !rule.enabled -> "Disabled · not installed"
+    config.selected -> "Enabled"
+    else -> "Saved · enable to install"
 }
 
 @Composable

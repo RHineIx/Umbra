@@ -407,46 +407,6 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun dismissTest() { testReport = null }
     fun dismissBrowse() { browseResults = null }
 
-    /** Whole-library backup document (configs + catalogs). */
-    fun backupJson(): String = JSONObject()
-        .put("format", "umbra.library").put("schemaVersion", 1)
-        .put("configs", JSONArray().also { array ->
-            configs.forEach { array.put(it.json().put("id", it.id).put("selected", it.selected)) }
-        })
-        .put("sources", JSONArray().also { array ->
-            catalogs.forEach { array.put(JSONObject().put("url", it.url).put("document", it.document)) }
-        }).toString(2)
-
-    fun restoreBackup(uri: Uri) = work {
-        val (items, sources) = withContext(Dispatchers.IO) {
-            val text = getApplication<Application>().contentResolver.openInputStream(uri)
-                ?.use { it.readDocument(8 * 1024 * 1024) }
-            val root = JSONObject(requireNotNull(text) { "File could not be opened." })
-            require(root.optString("format") == "umbra.library" && root.optInt("schemaVersion") == 1) {
-                "Choose an Umbra library backup."
-            }
-            val configArray = root.optJSONArray("configs") ?: JSONArray()
-            val sourceArray = root.optJSONArray("sources") ?: JSONArray()
-            val seen = HashSet<String>()
-            val items = (0 until configArray.length()).map {
-                val j = configArray.getJSONObject(it)
-                val parsed = HookConfig.parse(j)
-                    .copy(id = j.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                        selected = j.optBoolean("selected", false))
-                if (seen.add(parsed.id)) parsed
-                else parsed.copy(id = java.util.UUID.randomUUID().toString())
-            }
-            val sources = (0 until sourceArray.length()).map {
-                val j = sourceArray.getJSONObject(it)
-                Catalog.read(j.getString("url"), j.getJSONObject("document"))
-            }
-            items to sources
-        }
-        persist(items, sources, RuntimeSnapshot.encode(items))
-        framework?.let { flush(it) }
-        message = "Library restored: ${items.size} configurations."
-    }
-
     /** Search the target APK for methods/constructors by name or class text. */
     fun browse(packageName: String, query: String) = work {
         require(query.isNotBlank()) { "Enter a search text." }

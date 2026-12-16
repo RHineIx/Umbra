@@ -11,5 +11,4 @@ under its own license (see the linked projects for full texts):
 - [libxposed API & service](https://github.com/libxposed/api) — Apache-2.0
 - [AndroidX / Jetpack Compose / Material Components](https://developer.android.com/jetpack) — Apache-2.0
 - [AndroidSVG](https://github.com/BigBadaboom/androidsvg) — Apache-2.0
-- [ZXing core](https://github.com/zxing/zxing) — Apache-2.0
 - [Kotlin standard library](https://kotlinlang.org) — Apache-2.0
