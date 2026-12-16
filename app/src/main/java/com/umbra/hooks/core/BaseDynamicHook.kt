@@ -204,32 +204,8 @@ abstract class BaseDynamicHook : AppHook {
         }
     }
 
-    /**
-     * Honour a user cache-clear request before anything reads the cache:
-     * empty the discovery cache and the identity memo in place (the old
-     * cache is not retained anywhere), then record the generation beside
-     * the empty cache so the wipe happens exactly once and discovery
-     * below rebuilds from scratch into the same files. Returns the
-     * generation now stored, so later cache rewrites in this process
-     * (publish, negative stamp) can preserve the marker.
-     */
-    private fun applyCacheClearRequest(context: Context, prefs: SharedPreferences): Long {
-        val stored = prefs.getLong(CacheClearRules.STORED_GENERATION_KEY, 0L)
-        val requested = PrefsManager.requestedClearGeneration(xposedModule, context.packageName)
-        if (!CacheClearRules.shouldClear(requested, stored)) return stored
-        prefs.edit().clear()
-            .putLong(CacheClearRules.STORED_GENERATION_KEY, requested).commit()
-        runCatching {
-            context.getSharedPreferences(prefsCacheName + "_identity", Context.MODE_PRIVATE)
-                .edit().clear().commit()
-        }
-        logInfo("[CACHE] Cleared by user request; rediscovering.")
-        return requested
-    }
-
     private fun onAppAttached(context: Context) {
         val prefs = context.getSharedPreferences(prefsCacheName, Context.MODE_PRIVATE)
-        val clearGeneration = applyCacheClearRequest(context, prefs)
         // Compute content identity once on attach to preserve the previous
         // synchronous cache-hit installation timing. Fresh scanning is asynchronous.
         val key = identity(context)
@@ -278,13 +254,12 @@ abstract class BaseDynamicHook : AppHook {
         // are touched, and old schema/version-only entries are invalidated.
         synchronized(lifecycle) {
             if (detached || task != null) return
-            prefs.edit().clear()
-                .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration).apply()
+            prefs.edit().clear().apply()
             val executor = Executors.newSingleThreadExecutor()
             worker = executor
             task = executor.submit {
                 try {
-                    discover(context, prefs, key, negativeFailures, partialApplied, clearGeneration)
+                    discover(context, prefs, key, negativeFailures, partialApplied)
                 } catch (t: Throwable) {
                     logError("[ERROR] Background discovery failed.", t)
                 } finally {
@@ -306,7 +281,6 @@ abstract class BaseDynamicHook : AppHook {
         key: String?,
         negativeFailures: Int,
         partialApplied: Boolean,
-        clearGeneration: Long,
     ) {
         if (detached || Thread.currentThread().isInterrupted) return
         // Existing adapters write discovery candidates through SharedPreferences.
@@ -331,7 +305,7 @@ abstract class BaseDynamicHook : AppHook {
                     (count > 0 || mayDeferInstallation || partialApplied)
                 val complete = usable && isCacheComplete(staging)
                 if (usable && key != null) {
-                    publishCache(prefs, staging, key, clearGeneration)
+                    publishCache(prefs, staging, key)
                     if (!complete) {
                         // Partial: keep what was found, stamp it so the
                         // next retry is scheduled instead of sealed.
@@ -346,14 +320,12 @@ abstract class BaseDynamicHook : AppHook {
                     // Stamped with a failure count so the backoff in
                     // onAppAttached eventually retries.
                     prefs.edit().clear()
-                        .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration)
                         .putString(DynamicCacheRules.BUILD_KEY, key)
                         .putBoolean(DynamicCacheRules.NEGATIVE_KEY, true)
                         .putLong(DynamicCacheRules.NEGATIVE_AT_KEY, System.currentTimeMillis())
                         .putInt(DynamicCacheRules.NEGATIVE_FAILURES_KEY, negativeFailures + 1)
                         .apply()
-                                } else prefs.edit().clear()
-                    .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration).apply()
+                } else prefs.edit().clear().apply()
                 if (!usable || (count == 0 && !partialApplied)) {
                     logInfo("[DISCOVERY] No confirmed immediate installation; no success notification.")
                     return
@@ -375,10 +347,8 @@ abstract class BaseDynamicHook : AppHook {
         }
     }
 
-    private fun publishCache(destination: SharedPreferences, staging: SharedPreferences, key: String,
-                             clearGeneration: Long) {
+    private fun publishCache(destination: SharedPreferences, staging: SharedPreferences, key: String) {
         val editor = destination.edit().clear()
-            .putLong(CacheClearRules.STORED_GENERATION_KEY, clearGeneration)
         for ((name, value) in staging.all) {
             if (name == DynamicCacheRules.BUILD_KEY || name == DynamicCacheRules.NEGATIVE_KEY ||
                 name == DynamicCacheRules.NEGATIVE_AT_KEY ||

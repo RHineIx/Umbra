@@ -248,15 +248,4 @@
     <string name="studio_remove_scope_title">Remove app from scope?</string>
     <string name="studio_remove_scope_body">Custom hooks will stop in this app after restart. Other targeted apps stay enabled.</string>
     <string name="unknown_value">Unknown</string>
-    <string name="clear_cache">Clear hook cache</string>
-    <string name="clear_cache_summary">Delete Umbra\'s cached hook discovery for this app</string>
-    <string name="clear_all_caches">Clear all hook caches</string>
-    <string name="clear_all_caches_summary">Delete Umbra\'s cached hook discovery for every app</string>
-    <string name="clear_cache_confirm_title">Clear hook cache?</string>
-    <string name="clear_cache_confirm_body">Umbra\'s cached hook discovery for %1$s will be deleted inside that app — the old cache is not kept — and rebuilt from scratch. This takes effect the next time the app starts; restart it to apply now. The app\'s own data is not touched.</string>
-    <string name="clear_all_caches_confirm_title">Clear all hook caches?</string>
-    <string name="clear_all_caches_confirm_body">Umbra\'s cached hook discovery for every app will be deleted inside those apps — the old caches are not kept — and rebuilt from scratch. This takes effect the next time each app starts; restart them to apply now. Their own data is not touched.</string>
-    <string name="clear_cache_done">Cache clear recorded. Restart %1$s to apply it.</string>
-    <string name="clear_all_caches_done">Cache clear recorded. Restart the apps to apply it.</string>
-    <string name="clear_cache_failed">Could not record the cache clear. Enable Umbra in LSPosed, then try again.</string>
 </resources>

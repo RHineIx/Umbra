@@ -59,7 +59,6 @@ internal object DynamicCacheRules {
     fun hasTargets(values: Map<String, *>): Boolean = values.any { (key, value) ->
         key != BUILD_KEY && key != NEGATIVE_KEY && key != NEGATIVE_AT_KEY &&
             key != NEGATIVE_FAILURES_KEY && key != PARTIAL_AT_KEY &&
-            key != CacheClearRules.STORED_GENERATION_KEY &&
             key != "app_version" && when (value) {
             is String -> value.isNotBlank()
             is Set<*> -> value.any { it is String && it.isNotBlank() }

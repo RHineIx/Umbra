@@ -10,7 +10,6 @@ import io.github.libxposed.api.XposedModuleInterface
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import com.umbra.hooks.core.BaseDynamicHook
-import com.umbra.hooks.core.CacheClearRules
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
 import com.umbra.hooks.core.DexKitRuntime
@@ -124,21 +123,6 @@ class GboardHook : BaseDynamicHook() {
         // Retry if the provider was not yet resolvable at package-load time.
         if (!providerHookInstalled) hookClipboardProvider(targetClassLoader)
         val cache = context.getSharedPreferences(prefsCacheName, Context.MODE_PRIVATE)
-        // User cache-clear request, honoured before the identity memo or
-        // any cached method is read: empty the whole cache file (methods
-        // and identity memo alike; nothing is retained) and record the
-        // generation so it happens once. Discovery below then runs from
-        // scratch synchronously, exactly like a first start. The internal
-        // clearCache() stale-pair path deliberately keeps both the marker
-        // and the identity memo.
-        val storedClear = cache.getLong(CacheClearRules.STORED_GENERATION_KEY, 0L)
-        val requestedClear = PrefsManager.requestedClearGeneration(xposedModule, context.packageName)
-        if (CacheClearRules.shouldClear(requestedClear, storedClear)) {
-            cache.edit().clear()
-                .putLong(CacheClearRules.STORED_GENERATION_KEY, requestedClear)
-                .commit()
-            logInfo("[CACHE] Cleared by user request; rediscovering.")
-        }
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
         logInfo("[CONFIG] Gboard version=${info.versionName} ($version), clipboardLimit=$clipboardLimit, " +

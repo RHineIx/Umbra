@@ -25,9 +25,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
-import com.umbra.hooks.core.CacheClearRules;
-import com.umbra.hooks.utils.PrefsManager;
-
 public final class GooglePlayHook {
     public static final String PACKAGE = "com.android.vending";
     private static final String TAG = "UMBRA-PLAY";
@@ -102,15 +99,6 @@ public final class GooglePlayHook {
     private synchronized void install(ClassLoader loader, Context ctx) {
         if (ready || detached || loader == null || discoveryAttempted) return;
         discoveryAttempted = true;
-        // User cache-clear request, honoured before identity or any
-        // cached mapping is read: the mapping store is emptied in place
-        // and discovery below reruns from scratch.
-        long requestedClear = PrefsManager.INSTANCE.requestedClearGeneration(module, PACKAGE);
-        if (CacheClearRules.INSTANCE.shouldClear(requestedClear,
-                GooglePlayDiscovery.storedClearGeneration(ctx))) {
-            GooglePlayDiscovery.clearAll(ctx, requestedClear);
-            module.log(Log.INFO, TAG, "[CACHE] Cleared by user request; rediscovering.");
-        }
         GooglePlayDiscovery.Identity id = GooglePlayDiscovery.identity(ctx);
         // Package identity is fixed for this process. Only version metadata is
         // cached; selected account and account membership are checked on every call.

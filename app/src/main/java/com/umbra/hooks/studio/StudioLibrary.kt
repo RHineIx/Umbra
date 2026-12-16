@@ -10,9 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.libxposed.service.XposedService
-import com.umbra.hooks.R
 import com.umbra.hooks.utils.Constants
-import com.umbra.hooks.utils.PrefsManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -202,22 +200,6 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
 
     fun cancelRequest() {
         approval?.completeExceptionally(IllegalStateException("Scope request cancelled in Umbra."))
-    }
-
-    /**
-     * Record a cache-clear request for every app this configuration
-     * targets. The cached method files live inside those apps, so each
-     * one empties its Umbra cache at its next start and rediscovers;
-     * nothing is deleted from here and the old cache is not kept.
-     */
-    fun clearCache(item: HookConfig) = work {
-        val app = getApplication<Application>()
-        val targets = item.targets()
-        val recorded = withContext(Dispatchers.IO) {
-            PrefsManager.requestCacheClear(framework, targets)
-        }
-        message = if (recorded) app.getString(R.string.clear_cache_done, targets.joinToString(", "))
-            else app.getString(R.string.clear_cache_failed)
     }
 
     fun removePackage(packageName: String) = work {

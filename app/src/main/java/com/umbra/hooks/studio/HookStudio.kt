@@ -245,7 +245,6 @@ private fun submitToCatalog(context: android.content.Context, item: HookConfig, 
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
-    var clearingCache by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf<String?>(null) }
@@ -301,9 +300,7 @@ private fun LibraryPage(model: StudioLibrary) {
                                         menu = null; exporting = item.id; save.launch(item.name.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(64) + ".json")
                                     })
                                     DropdownMenuItem(text = { Text(stringResource(R.string.studio_submit_catalog)) },
-                                        leadingIcon = { Icon(painterResource(R.drawable.tb_upload), contentDescription = null, modifier = Modifier.size(20.dp)) },
                                         onClick = { menu = null; submitToCatalog(context, item, model) })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.clear_cache)) }, onClick = { menu = null; clearingCache = item.id })
                                     DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { menu = null; deleting = item.id })
                                 }
                             }
@@ -330,13 +327,6 @@ private fun LibraryPage(model: StudioLibrary) {
                 }
             }
         }
-        }
-    }
-    model.configs.find { it.id == clearingCache }?.let { item ->
-        Confirm(stringResource(R.string.clear_cache_confirm_title),
-            stringResource(R.string.clear_cache_confirm_body, item.targets().joinToString(", ")),
-            stringResource(R.string.clear_cache), { clearingCache = null }) {
-            clearingCache = null; model.clearCache(item)
         }
     }
     model.configs.find { it.id == deleting }?.let { item ->
