@@ -1,0 +1,60 @@
+name: Validate catalog
+
+on:
+  pull_request:
+    paths:
+      - "docs/sources/**"
+      - "tools/**"
+      - ".github/workflows/validate-catalog.yml"
+      - ".github/workflows/config-request.yml"
+      - ".github/ISSUE_TEMPLATE/**"
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - "docs/sources/**"
+      - "tools/**"
+      - ".github/workflows/validate-catalog.yml"
+      - ".github/workflows/config-request.yml"
+      - ".github/ISSUE_TEMPLATE/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate catalog and submission tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run catalog tool tests
+        run: python3 -m unittest discover -s tools -p "test_*.py" -v
+
+      - name: Validate the catalog
+        run: python3 tools/validate_catalog.py
+
+  labels:
+    # The issue form and the approval flow rely on these labels existing.
+    # Creating them here (idempotently) means no manual repo setup is needed.
+    name: Ensure submission labels exist
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create or update labels
+        run: |
+          gh label create config-request --force --color 1d76db \
+            --description "Request to add or update a catalog configuration"
+          gh label create approved --force --color 0e8a16 \
+            --description "Maintainer approved: convert this config request into a PR"
+          gh label create config --force --color 5319e7 \
+            --description "Catalog configuration change"

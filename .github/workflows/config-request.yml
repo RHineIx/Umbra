@@ -1,0 +1,128 @@
+name: Config request to PR
+
+# When a maintainer adds the "approved" label to a configuration request
+# issue, convert it into a pull request against main. Nothing is published
+# until a maintainer reviews and merges that PR.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: config-request-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    name: Convert approved request into a PR
+    if: >-
+      github.event.label.name == 'approved' &&
+      github.event.issue.pull_request == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Ensure submission labels exist
+        run: |
+          gh label create config-request --force --color 1d76db \
+            --description "Request to add or update a catalog configuration"
+          gh label create approved --force --color 0e8a16 \
+            --description "Maintainer approved: convert this config request into a PR"
+          gh label create config --force --color 5319e7 \
+            --description "Catalog configuration change"
+
+      - name: Generate configuration files from the issue
+        id: generate
+        continue-on-error: true
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 tools/config_request.py 2> generate-error.txt
+          python3 tools/validate_catalog.py 2>> generate-error.txt
+
+      - name: Report generation failure on the issue
+        if: steps.generate.outcome == 'failure'
+        run: |
+          {
+            echo "I could not turn this request into a pull request:"
+            echo
+            echo '```'
+            cat generate-error.txt
+            echo '```'
+            echo
+            echo "Please edit the issue to fix the problem, then a maintainer can re-add the \`approved\` label."
+          } > failure-comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file failure-comment.md
+          gh issue edit "$ISSUE_NUMBER" --remove-label approved
+          exit 1
+
+      - name: Commit, push and open the pull request
+        if: steps.generate.outcome == 'success'
+        env:
+          ACTION: ${{ steps.generate.outputs.action }}
+          CONFIG_NAME: ${{ steps.generate.outputs.config_name }}
+          CONFIG_FILE: ${{ steps.generate.outputs.config_file }}
+          CONFIG_VERSION: ${{ steps.generate.outputs.config_version }}
+          APP_VERSION: ${{ steps.generate.outputs.app_version }}
+          PACKAGES: ${{ steps.generate.outputs.packages }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          set -euo pipefail
+          branch="config/issue-$ISSUE_NUMBER"
+          if [ "$ACTION" = "update" ]; then verb="Update"; else verb="Add"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add docs/sources
+          if git diff --cached --quiet; then
+            gh issue comment "$ISSUE_NUMBER" --body \
+              "This configuration is already in the catalog exactly as submitted, so no pull request was needed."
+            exit 0
+          fi
+          git commit -m "$verb config: $CONFIG_NAME $CONFIG_VERSION"
+          git fetch origin "$branch" || true
+          git push --force-with-lease origin "$branch"
+
+          pr_url="$(gh pr list --head "$branch" --state open \
+            --json url --jq '.[0].url // empty')"
+          if [ -z "$pr_url" ]; then
+            {
+              echo "Submitted by @$ISSUE_AUTHOR in #$ISSUE_NUMBER and approved by a maintainer."
+              echo
+              echo "- **Configuration:** $CONFIG_NAME $CONFIG_VERSION (\`docs/sources/$CONFIG_FILE\`)"
+              echo "- **Packages:** $PACKAGES"
+              echo "- **Tested app version:** $APP_VERSION"
+              echo
+              echo "## What it does"
+              echo
+              cat config-request-description.txt
+              echo "## Review checklist"
+              echo
+              echo "- [ ] Rules look sane and match the description"
+              echo "- [ ] No unrelated files changed"
+              echo
+              echo "Catalog validation already ran in the workflow that created this PR"
+              echo "(PRs opened with the workflow token do not trigger other workflows)."
+              echo
+              echo "Closes #$ISSUE_NUMBER"
+            } > pr-body.md
+            pr_url="$(gh pr create --base main --head "$branch" \
+              --title "$verb config: $CONFIG_NAME $CONFIG_VERSION" \
+              --body-file pr-body.md --label config)"
+          fi
+          gh issue comment "$ISSUE_NUMBER" --body \
+            "Approved — pull request ready for review: $pr_url"

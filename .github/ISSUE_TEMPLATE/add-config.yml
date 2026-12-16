@@ -1,0 +1,76 @@
+name: Add a configuration to the catalog
+description: Request that a custom-hook configuration be added to (or updated in) the official Umbra catalog.
+title: "[Config] "
+labels: ["config-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a configuration! Export it from Umbra
+        (**Custom hooks → your configuration → Export**) and paste the
+        exported JSON below. A maintainer reviews every request; when it is
+        approved, a pull request is created automatically from this issue and
+        the configuration appears in the
+        [official catalog](https://rhineix.github.io/Umbra/sources/catalog.json)
+        once that PR is merged. Nothing is published without review.
+
+        Prefer Git? You can also open a pull request directly — see
+        [CONTRIBUTING.md](https://github.com/RHineIx/Umbra/blob/main/CONTRIBUTING.md).
+  - type: input
+    id: config-name
+    attributes:
+      label: Configuration name
+      description: Exactly as it appears inside the exported JSON.
+      placeholder: e.g. Glassify Pro
+    validations:
+      required: true
+  - type: input
+    id: config-version
+    attributes:
+      label: Configuration version
+      description: Bump this when you submit an update to an existing configuration.
+      placeholder: e.g. 1.0
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Tested app version
+      description: The version of the target app you tested this configuration on.
+      placeholder: e.g. 4.2.1
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What does it do?
+      description: One or two sentences users will read in the pull request.
+      placeholder: e.g. Unlocks the Pro features of Example App.
+    validations:
+      required: true
+  - type: textarea
+    id: config-json
+    attributes:
+      label: Configuration JSON
+      description: Paste the full contents of the exported .json file. Very large configurations (over ~60KB) should be submitted as a pull request instead.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes for the reviewer
+      description: Anything else — known limitations, app versions it breaks on, credits.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I tested this configuration on the app version stated above and the target app still works.
+          required: true
+        - label: This JSON was exported from Umbra (format umbra.hooks, schemaVersion 1).
+          required: true
+        - label: I understand a maintainer reviews the request and may ask for changes before it is published.
+          required: true
