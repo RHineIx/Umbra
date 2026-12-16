@@ -1,0 +1,130 @@
+{
+  "format": "umbra.hooks",
+  "schemaVersion": 1,
+  "name": "Glassify Pro",
+  "packages": [
+    "com.mahmoudzadah.glassifywidgets"
+  ],
+  "rules": [
+    {
+      "name": "Pro user",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "isProUser",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Pro mode",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "isAppInProMode",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Play secure",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "isPlaySecure",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Exclusive widgets",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "isExclusiveWidgetUnlocked",
+      "needle": "",
+      "parameters": "I",
+      "matchParameters": true,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "1",
+      "opcodes": ""
+    },
+    {
+      "name": "Component1 Pro",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "component1",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    },
+    {
+      "name": "Component2 Secure",
+      "lookup": "EXACT",
+      "owner": "Ljz4;",
+      "method": "component2",
+      "needle": "",
+      "parameters": "",
+      "matchParameters": false,
+      "consecutive": false,
+      "returnType": "Z",
+      "flags": [
+        "public"
+      ],
+      "selection": "UNIQUE",
+      "index": "",
+      "action": "TRUE",
+      "value": "",
+      "count": "0",
+      "opcodes": ""
+    }
+  ]
+}
