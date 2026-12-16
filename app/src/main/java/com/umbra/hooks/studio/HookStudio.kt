@@ -13,6 +13,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,6 +36,8 @@ import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
@@ -172,7 +176,6 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
 @Composable
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
-    var query by rememberSaveable { mutableStateOf("") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -194,8 +197,7 @@ private fun LibraryPage(model: StudioLibrary) {
         Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
-            val filtered = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
-            val items = filtered
+            val items = model.configs
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,10 +207,9 @@ private fun LibraryPage(model: StudioLibrary) {
                             onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
                     }
                 }
-                if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
                 if (items.isEmpty()) item { StudioCard {
-                    StudioTitle(if (query.isBlank()) "Your library is empty" else "No matches")
-                    Caption(if (query.isBlank()) "Import a JSON file or create your first configuration." else "Try another name or package.")
+                    StudioTitle("Your library is empty")
+                    Caption("Import a JSON file or create your first configuration.")
                 } }
                 items(items, key = { it.id }) { item ->
                     StudioCard {
@@ -283,32 +284,85 @@ private fun LibraryPage(model: StudioLibrary) {
 }
 
 @Composable
+private fun SourceIcon(@androidx.annotation.DrawableRes icon: Int) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(44.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
 private fun SourcesPage(model: StudioLibrary) {
     var address by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var remove by rememberSaveable { mutableStateOf<String?>(null) }
+    val colors = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { StudioCard {
-            StudioTitle("Add a source")
-            Field("HTTPS catalog URL", address, { address = it })
-            Button(enabled = address.isNotBlank() && !model.busy, onClick = { model.source(address.trim()) }) { Text("Load catalog") }
-            Caption("Catalogs are fetched on request. Importing opens a draft for review.")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SourceIcon(R.drawable.tb_world)
+                Column(Modifier.weight(1f)) {
+                    StudioTitle("Add a source")
+                    Caption("Load a catalog of ready-made configurations.")
+                }
+            }
+            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
+                shape = RoundedCornerShape(14.dp), label = { Text("HTTPS catalog URL") },
+                leadingIcon = { Icon(painterResource(R.drawable.tb_link), contentDescription = null, modifier = Modifier.size(20.dp)) })
+            Button(enabled = address.isNotBlank() && !model.busy, modifier = Modifier.fillMaxWidth(),
+                onClick = { model.source(address.trim()) }) { IconLabel(R.drawable.tb_download, "Load catalog") }
+            Caption("Catalogs are fetched on request. Importing opens a draft for review, nothing is enabled automatically.")
+        } }
+        if (model.catalogs.isEmpty()) item { StudioCard {
+            StudioTitle("No sources yet")
+            Caption("Add a catalog URL above to browse configurations you can import.")
         } }
         model.catalogs.forEach { source ->
             item(key = source.url) { StudioCard {
-                StudioTitle(source.name)
-                Caption(source.url)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) { Text("Entries (${source.entries.size})") }
-                    TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) { Text("Refresh") }
-                    TextButton(enabled = !model.busy, onClick = { remove = source.url }) { Text("Remove") }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SourceIcon(R.drawable.tb_world)
+                    Column(Modifier.weight(1f)) {
+                        StudioTitle(source.name)
+                        Text(source.url.removePrefix("https://"), style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer) {
+                        Text("${source.entries.size}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSecondaryContainer)
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) {
+                        Text(if (expanded == source.url) "Hide entries" else "Entries")
+                        Spacer(Modifier.width(6.dp))
+                        Icon(painterResource(R.drawable.tb_chevron_down), contentDescription = null,
+                            modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = if (expanded == source.url) 180f else 0f))
+                    }
+                    TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) {
+                        IconLabel(R.drawable.tb_refresh, "Refresh")
+                    }
+                    TextButton(enabled = !model.busy, onClick = { remove = source.url },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                        IconLabel(R.drawable.tb_trash, "Remove")
+                    }
                 }
             } }
             if (expanded == source.url) items(source.entries, key = { it.url }) { entry ->
                 StudioCard {
-                    StudioTitle(entry.name)
-                    Caption((listOf(entry.version) + entry.packages).joinToString(" · "))
-                    OutlinedButton(enabled = !model.busy, onClick = { model.openEntry(entry) }) { Text("Import configuration") }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        entry.packages.firstOrNull()?.let { AppIcon(it) }
+                            ?: SourceIcon(R.drawable.tb_apps)
+                        Column(Modifier.weight(1f)) {
+                            StudioTitle(entry.name)
+                            Caption(entry.packages.joinToString("\n"))
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
+                            Text("v${entry.version}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        }
+                    }
+                    FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
+                        onClick = { model.openEntry(entry) }) { IconLabel(R.drawable.tb_file_import, "Import configuration") }
                 }
             }
         }
