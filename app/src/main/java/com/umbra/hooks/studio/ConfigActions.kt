@@ -11,6 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
@@ -111,5 +114,14 @@ internal fun AppIcon(packageName: String) {
         }
     }
     if (bitmap != null) Image(bitmap!!, contentDescription = null, modifier = Modifier.size(40.dp))
-    else Spacer(Modifier.size(40.dp))
+    else {
+        // Target app is not installed (or has no icon): show a custom
+        // Android mark instead of leaving a blank gap in the card.
+        val colors = MaterialTheme.colorScheme
+        Box(Modifier.size(40.dp).background(colors.surfaceContainerHighest, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.tb_brand_android), contentDescription = null,
+                tint = colors.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        }
+    }
 }
