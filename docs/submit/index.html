@@ -161,7 +161,7 @@ $('submit').addEventListener('click',()=>{
     author:$('author').value.trim(),
     tested:$('tested').value.trim(),
     description:$('desc').value.trim(),
-    config:$('json').value.trim()
+    config:JSON.stringify(JSON.parse($('json').value))
   });
   window.open('https://github.com/RHineIx/Umbra-Configs/issues/new?'+params.toString(),'_blank');
 });
