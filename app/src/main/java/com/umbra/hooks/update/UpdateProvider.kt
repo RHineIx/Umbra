@@ -20,7 +20,12 @@ class UpdateProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val ctx = context ?: return Bundle()
         val caller = callingPackage ?: throw SecurityException("Missing caller")
-        if (caller !in TARGETS || ctx.packageManager.getPackageUid(caller, 0) != Binder.getCallingUid())
+        val callerUid = try {
+            ctx.packageManager.getPackageUid(caller, 0)
+        } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+            throw SecurityException("Unsupported update client")
+        }
+        if (caller !in TARGETS || callerUid != Binder.getCallingUid())
             throw SecurityException("Unsupported update client")
         val identity = Binder.clearCallingIdentity()
         try {

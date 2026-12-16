@@ -8,12 +8,21 @@ import org.json.JSONObject
 import java.io.File
 
 class CustomHookEngineTest {
-    class Target {
+    open class Base {
+        companion object {
+            @JvmField var inheritedFlag: Boolean = false
+        }
+        open fun inherited(value: Int): String = "base$value"
+        open fun shadowed(value: Int): String = "base$value"
+    }
+
+    class Target : Base() {
         fun work(value: Int): String = value.toString()
         fun work(value: String): String = value
         fun pair(left: Int, right: String): String = "$left$right"
         fun flag(): Boolean = true
         fun nothing() {}
+        override fun shadowed(value: Int): String = "target$value"
     }
 
     private val engine = CustomHookEngine()
@@ -43,8 +52,8 @@ class CustomHookEngineTest {
         val flag = Target::class.java.getDeclaredMethod("flag")
         val nothing = Target::class.java.getDeclaredMethod("nothing")
         val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
-        assertEquals(false, engine.prepare(HookRule(action = Action.FALSE), flag))
-        assertEquals(null, engine.prepare(HookRule(action = Action.SKIP), nothing))
+        assertEquals(false, engine.prepare(HookRule(action = Action.FALSE), flag).constant)
+        assertEquals(null, engine.prepare(HookRule(action = Action.SKIP), nothing).constant)
         try {
             engine.prepare(HookRule(action = Action.NULL), flag)
             throw AssertionError("Null was accepted for a primitive return")
@@ -61,7 +70,7 @@ class CustomHookEngineTest {
             method = "work", needle = "banner", returnType = "Ljava/lang/String;",
             parameters = "I", matchParameters = true, action = Action.NULL)
         assertEquals(null, rule.problem())
-        assertEquals(listOf(Lookup.EXACT, Lookup.TEXT, Lookup.SIGNATURE), RuleSearch.steps(rule))
+        assertEquals(listOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.TEXT, Lookup.SIGNATURE), RuleSearch.steps(rule))
         assertTrue(rule.copy(needle = "").problem() != null)
         assertTrue(rule.copy(returnType = "").problem() != null)
         assertTrue(rule.copy(consecutive = true).problem() != null)
@@ -103,5 +112,115 @@ class CustomHookEngineTest {
             engine.prepare(HookRule(action = Action.AFTER, value = "true"), nothing)
             throw AssertionError("After action was accepted for a void method")
         } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun exactLookupFindsInheritedAndShadowedMethods() {
+        val loader = requireNotNull(Target::class.java.classLoader)
+        val inherited = HookRule(name = "Inherited", owner = Target::class.java.name, method = "inherited",
+            returnType = "Ljava/lang/String;", parameters = "I", matchParameters = true)
+        val found = RuleSearch.exactMethods(inherited, loader)
+        assertEquals(1, found.size)
+        assertEquals(Base::class.java, found.single().declaringClass)
+
+        val shadowed = inherited.copy(name = "Shadowed", method = "shadowed")
+        val resolved = RuleSearch.exactMethods(shadowed, loader)
+        assertEquals(1, resolved.size)
+        assertEquals(Target::class.java, resolved.single().declaringClass)
+        assertTrue(RuleSearch.descriptor(resolved.single()).endsWith(";->shadowed(I)Ljava/lang/String;"))
+    }
+
+    @Test fun fieldsResolveThroughHierarchyOnce() {
+        val method = Target::class.java.getDeclaredMethod("flag")
+        val fields = engine.resolveFields(method, "inheritedFlag=true")
+        assertEquals(1, fields.size)
+        assertEquals(Base::class.java, fields.single().first.declaringClass)
+        assertEquals(true, fields.single().second)
+        fields.single().first.setBoolean(null, fields.single().second as Boolean)
+        assertTrue(Base.inheritedFlag)
+        Base.inheritedFlag = false
+    }
+
+    @Test fun replacementsAreConvertedAndValidatedAtPrepareTime() {
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        val replacements = engine.parseReplacements(pair, """{"0":5,"1":"new"}""")
+        assertEquals(listOf(0 to 5, 1 to "new"), replacements)
+        try {
+            engine.prepare(HookRule(action = Action.BEFORE, value = """{"0":"not-a-number"}"""), pair)
+            throw AssertionError("Invalid argument value was accepted at install time")
+        } catch (_: Exception) { }
+        try {
+            engine.prepare(HookRule(action = Action.BEFORE, value = """{"2":5}"""), pair)
+            throw AssertionError("Out-of-range argument index was accepted")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun tooManyMatchesIsDistinctAndConsecutiveEmptyIsSafe() {
+        val rule = HookRule(name = "All", selection = Selection.ALL)
+        try {
+            engine.select(rule, List(129) { Target::class.java.getDeclaredMethod("flag") })
+            throw AssertionError("ALL accepted more than 128 matches")
+        } catch (_: TooManyMatchesException) { }
+
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        val emptyConsecutive = HookRule(name = "Empty", matchParameters = true, consecutive = true, parameters = "")
+        assertFalse(engine.matches(emptyConsecutive, pair))
+    }
+
+    @Test fun multiDimensionalArrayTypeNames() {
+        assertEquals("[I", typeName("int[]"))
+        assertEquals("[[I", typeName("int[][]"))
+        assertEquals("[[[Ljava.lang.String;", typeName("java.lang.String[][][]"))
+        assertEquals("[Ljava.lang.String;", typeName("Ljava/lang/String;[]"))
+    }
+
+    @Test fun wrapperReturnActionsAndOpcodeValidation() {
+        class Wrappers {
+            fun boxedFlag(): Boolean? = null
+            fun boxedCount(): Int? = null
+        }
+        val flag = Wrappers::class.java.getDeclaredMethod("boxedFlag")
+        val count = Wrappers::class.java.getDeclaredMethod("boxedCount")
+        assertEquals(true, engine.prepare(HookRule(action = Action.TRUE), flag).constant)
+        assertEquals(7, engine.prepare(HookRule(action = Action.INT, value = "7"), count).constant)
+        assertTrue(HookRule(name = "x", opcodes = "invoke-virtual\n0x6e").problem() != null)
+        assertEquals(null, HookRule(name = "x", owner = "java.lang.String", method = "length",
+            opcodes = "invoke-virtual\n110").problem())
+    }
+
+    @Test fun exactLookupTrimsMethodNameAndSkipsBridge() {
+        val rule = HookRule(name = "Inherited", owner = Target::class.java.name, method = "  inherited  ")
+        val loader = requireNotNull(Target::class.java.classLoader)
+        assertEquals(1, RuleSearch.exactMethods(rule, loader).size)
+    }
+
+    @Test fun constructorNumericConditionAndInstanceFields() {
+        class Widget(val label: String) {
+            var count: Int = 1
+            var ratio: Double = 0.0
+            fun score(): Double = ratio
+        }
+        val loader = requireNotNull(Widget::class.java.classLoader)
+        val ctorRule = HookRule(name = "Ctor", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{\"0\":\"patched\"}")
+        val ctors = RuleSearch.exactExecutables(ctorRule, loader)
+        assertEquals(1, ctors.size)
+        assertEquals(listOf(0 to "patched"), engine.prepare(ctorRule, ctors.single()).replacements)
+
+        val score = Widget::class.java.getDeclaredMethod("score")
+        assertEquals(2.5, engine.prepare(HookRule(action = Action.DOUBLE, value = "2.5"), score).constant)
+
+        val conditional = HookRule(name = "Cond", action = Action.DOUBLE, value = "9.0",
+            condition = "{\"index\":0,\"equals\":3}")
+        val pair = Target::class.java.getDeclaredMethod("pair", Int::class.javaPrimitiveType, String::class.java)
+        val plan = engine.prepare(conditional.copy(action = Action.TEXT, value = "x"), pair)
+        assertTrue(plan.conditionMatches(listOf(3, "a")))
+        assertFalse(plan.conditionMatches(listOf(4, "a")))
+
+        val fields = engine.resolveFields(score, "count=42\nratio=1.5")
+        assertEquals(listOf(42, 1.5), fields.map { it.second })
+        assertEquals(null, HookRule(name = "x", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.BEFORE, value = "{}").problem())
+        assertTrue(HookRule(name = "x", owner = Widget::class.java.name,
+            targetKind = TargetKind.CONSTRUCTOR, action = Action.SKIP).problem() != null)
     }
 }

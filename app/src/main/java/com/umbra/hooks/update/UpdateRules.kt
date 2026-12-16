@@ -1,7 +1,7 @@
 package com.umbra.hooks.update
 
 /** Only stable, canonical release tags can become links. */
-data class AppUpdate(val tag: String, val downloadUrl: String? = null) {
+data class AppUpdate(val tag: String, val downloadUrl: String? = null, val sha256: String? = null) {
     val url: String get() = "https://github.com/RHineIx/Umbra/releases/tag/$tag"
 }
 

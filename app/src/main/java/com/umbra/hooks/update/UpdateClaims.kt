@@ -32,7 +32,11 @@ internal object UpdateClaims {
             }
             "shown", "release" -> {
                 val current = lease
-                if (current == null || current.caller != caller || current.token != arg) return status("invalid_claim")
+                if (current == null || current.caller != caller || current.token != arg ||
+                    current.expires <= SystemClock.elapsedRealtime()) {
+                    if (current != null && current.expires <= SystemClock.elapsedRealtime()) lease = null
+                    return status("invalid_claim")
+                }
                 if (method == "shown" && !UpdateRepository.markShown(ctx, current.tag)) return status("persistence_failed")
                 lease = null
                 if (method == "release" && downloadGrant?.token == arg) downloadGrant = null
@@ -44,6 +48,8 @@ internal object UpdateClaims {
                     grant.expires <= SystemClock.elapsedRealtime()) return status("invalid_claim")
                 val update = UpdateRepository.check(ctx)?.update
                 if (update == null || update.tag != grant.tag) return status("release_unavailable")
+                // Single-use: a replayed token must not enqueue again.
+                downloadGrant = null
                 status(UpdateDownload.enqueue(ctx, update))
             }
             else -> status("unknown_operation")

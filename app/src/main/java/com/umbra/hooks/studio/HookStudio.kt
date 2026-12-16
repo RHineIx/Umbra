@@ -33,6 +33,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.asImageBitmap
 
 @Composable
 internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String) {
@@ -45,9 +46,9 @@ internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String
 @Composable
 internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().animateContentSize(tween(220)), shape = RoundedCornerShape(24.dp),
+    Surface(Modifier.fillMaxWidth().animateContentSize(tween(220)), shape = RoundedCornerShape(20.dp),
         color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -193,12 +194,15 @@ private fun LibraryPage(model: StudioLibrary) {
         Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
-            val items = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
+            val filtered = model.configs.filter { it.name.contains(query, true) || it.packages.contains(query, true) }
+            val items = filtered
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = !model.busy, onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, "Create config") }
-                        OutlinedButton(enabled = !model.busy, onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !model.busy, modifier = Modifier.weight(1f),
+                            onClick = { model.edit(HookConfig()) }) { IconLabel(R.drawable.tb_plus, "Create config") }
+                        OutlinedButton(enabled = !model.busy, modifier = Modifier.weight(1f),
+                            onClick = { open.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { IconLabel(R.drawable.tb_file_import, "Import JSON") }
                     }
                 }
                 if (model.configs.size > 1 || query.isNotEmpty()) item { Field("Search configurations or packages", query, { query = it }) }
@@ -225,13 +229,14 @@ private fun LibraryPage(model: StudioLibrary) {
                                 }
                             }
                         }
-                        val otherTargets = item.targets().filterNot { it == item.name }
+                        val otherTargets = item.targets().drop(1)
                         if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
                         ConfigActions(model, item)
                         item.targets().firstOrNull()?.let { packageName ->
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = {
-                                    context.packageManager.getLaunchIntentForPackage(packageName)?.let(context::startActivity)
+                                    context.packageManager.getLaunchIntentForPackage(packageName)
+                                        ?.let(context::startActivity)
                                         ?: run { model.message = "This app has no launch activity." }
                                 }) { Text("Open app") }
                                 TextButton(onClick = {
@@ -265,6 +270,8 @@ private fun LibraryPage(model: StudioLibrary) {
             },
             confirmButton = { TextButton(onClick = {
                 try {
+                    // Bound the paste before parsing it on the main thread.
+                    require(raw.toByteArray().size <= 512 * 1024) { "JSON is too large." }
                     val parsed = HookConfig.importDocument(JSONObject(raw))
                     model.edit(item)
                     model.draft = parsed.copy(id = item.id, selected = item.selected)
@@ -297,7 +304,7 @@ private fun SourcesPage(model: StudioLibrary) {
                     TextButton(enabled = !model.busy, onClick = { remove = source.url }) { Text("Remove") }
                 }
             } }
-            if (expanded == source.url) items(source.entries) { entry ->
+            if (expanded == source.url) items(source.entries, key = { it.url }) { entry ->
                 StudioCard {
                     StudioTitle(entry.name)
                     Caption((listOf(entry.version) + entry.packages).joinToString(" · "))

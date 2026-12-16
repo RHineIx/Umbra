@@ -39,13 +39,19 @@ internal object ReleaseChecker {
                 val update = UpdateRules.available(currentVersion, release.getString("tag_name"),
                     release.getBoolean("draft"), release.getBoolean("prerelease"))
                 val assets = release.optJSONArray("assets")
-                val urls = if (update == null || assets == null) emptyList() else
+                val matches = if (update == null || assets == null) emptyList() else
                     (0 until assets.length()).mapNotNull { index ->
                         val asset = assets.optJSONObject(index) ?: return@mapNotNull null
-                        UpdateRules.downloadUrl(update.tag, asset.optString("name"), asset.optString("browser_download_url"))
+                        val url = UpdateRules.downloadUrl(update.tag, asset.optString("name"),
+                            asset.optString("browser_download_url"))
                             ?.takeIf { asset.optString("state") == "uploaded" && asset.optLong("size") > 0 }
+                            ?: return@mapNotNull null
+                        val digest = asset.optString("digest")
+                            .removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                        url to digest
                     }.distinct()
-                Result(update?.copy(downloadUrl = urls.singleOrNull()))
+                val match = matches.singleOrNull()
+                Result(update?.copy(downloadUrl = match?.first, sha256 = match?.second))
             } finally {
                 connection.disconnect()
             }

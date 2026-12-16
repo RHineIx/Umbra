@@ -40,6 +40,8 @@ public final class GooglePlayHook {
     private volatile boolean detached;
     private volatile Method accountListMethod;
     private boolean discoveryAttempted;
+    private volatile Account cachedChoice;
+    private volatile long cachedChoiceAt;
     private final java.util.concurrent.atomic.AtomicBoolean overrideObserved = new java.util.concurrent.atomic.AtomicBoolean();
 
     public GooglePlayHook(XposedModule module) { this.module = module; }
@@ -62,6 +64,14 @@ public final class GooglePlayHook {
         // Wait for a real context before scanning, reading the version or publishing status.
     }
 
+    /** Module updated in a running Play process: attach already fired, install now. */
+    public void startHotReload(Context ctx) {
+        if (detached || ctx == null || !PACKAGE.equals(ctx.getPackageName())) return;
+        context = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        install(ctx.getClassLoader(), ctx);
+        publish(null);
+    }
+
     private void add(Executable method, XposedInterface.Hooker hooker) {
         handles.add(module.hook(method).intercept(hooker));
     }
@@ -76,6 +86,8 @@ public final class GooglePlayHook {
         handles.clear();
         accountSource = null;
         accountListMethod = null;
+        cachedChoice = null;
+        discoveryAttempted = false;
         context = null;
         storeVersion = null;
     }
@@ -203,7 +215,15 @@ public final class GooglePlayHook {
 
     private Account selected(Object source) {
         if (!ready || !checkoutReady || detached || Boolean.TRUE.equals(publishing.get())) return null;
+        // Account getters can be called in bursts; publish() does IPC to
+        // the Umbra bridge. A two-second cache keeps selection changes
+        // responsive without blocking Play threads on every call.
+        long now = android.os.SystemClock.elapsedRealtime();
+        Account cached = cachedChoice;
+        if (cached != null && now - cachedChoiceAt < 2000) return cached;
         Account choice = publish(source);
+        cachedChoice = choice;
+        cachedChoiceAt = now;
         if (choice != null && overrideObserved.compareAndSet(false, true)) {
             module.log(Log.INFO, TAG, "Selected account returned to a hooked route (identity omitted)");
         }

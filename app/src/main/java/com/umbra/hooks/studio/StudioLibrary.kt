@@ -30,6 +30,8 @@ import dalvik.system.PathClassLoader
 internal data class CatalogEntry(val name: String, val version: String, val packages: List<String>, val url: String)
 internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
     val matches: List<String>, val selected: List<String>)
+internal data class BrowseEntry(val owner: String, val name: String, val descriptor: String,
+    val constructor: Boolean)
 internal data class Catalog(val url: String, val name: String, val entries: List<CatalogEntry>, val document: JSONObject) {
     companion object {
         fun read(url: String, document: JSONObject): Catalog {
@@ -85,13 +87,30 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
-    var draft by mutableStateOf<HookConfig?>(null)
+    private val draftState = mutableStateOf<HookConfig?>(null)
+    var draft: HookConfig?
+        get() = draftState.value
+        set(value) {
+            draftState.value = value
+            // Persist the unsaved draft so process death does not lose
+            // editing work. Stored raw: intermediate states may be invalid.
+            val prefs = getApplication<Application>()
+                .getSharedPreferences("umbra_studio_draft", android.content.Context.MODE_PRIVATE)
+            if (value == null) prefs.edit().remove("draft").apply()
+            else prefs.edit().putString("draft", JSONObject()
+                .put("id", value.id).put("name", value.name).put("packages", value.packages)
+                .put("selected", value.selected).put("mainProcessOnly", value.mainProcessOnly)
+                .put("rules", JSONArray().also { a -> value.rules.forEach { a.put(it.json()) } })
+                .toString()).apply()
+        }
     var original by mutableStateOf<HookConfig?>(null)
     var rule by mutableStateOf<HookRule?>(null)
     var ruleIndex = -1
     var packages by mutableStateOf(emptyList<Pair<String, String>>())
         private set
     var testReport by mutableStateOf<RuleTestReport?>(null)
+        private set
+    var browseResults by mutableStateOf<List<BrowseEntry>?>(null)
         private set
 
     private var framework: XposedService? = null
@@ -127,7 +146,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         if (busy || !loaded) refreshQueued = true else refresh()
     }
 
-    private fun refresh(): Unit = work {
+    private fun refresh(): Unit = work(quiet = true) {
         val service = framework ?: return@work
         val snapshot = withContext(Dispatchers.IO) {
             service.scope.toSet() to service.getRemotePreferences(Constants.PREFS_FILE).getString(Constants.KEY_CUSTOM_HOOKS_CONFIG, null)
@@ -160,11 +179,6 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         approval?.completeExceptionally(IllegalStateException("Scope request cancelled in Umbra."))
     }
 
-    fun addScope(item: HookConfig) = work {
-        approve(item.targets(), item.id)
-        message = "Apps added to scope."
-    }
-
     fun removePackage(packageName: String) = work {
         val service = checkNotNull(framework) { "Connect to LSPosed first." }
         withContext(Dispatchers.IO) { service.removeScope(listOf(packageName)) }
@@ -190,10 +204,35 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         persist(configs, catalogs, null)
     }
 
-    init { load() }
+    init {
+        // Restore an unsaved draft from before process death, if any.
+        runCatching {
+            val text = app.getSharedPreferences("umbra_studio_draft", android.content.Context.MODE_PRIVATE)
+                .getString("draft", null)
+            if (text != null) {
+                val j = JSONObject(text)
+                val rules = j.getJSONArray("rules")
+                draft = HookConfig(
+                    id = j.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                    name = j.optString("name"), packages = j.optString("packages"),
+                    rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) },
+                    selected = j.optBoolean("selected", false),
+                    mainProcessOnly = j.optBoolean("mainProcessOnly", false),
+                )
+                original = draft
+            }
+        }
+        load()
+    }
 
-    private fun work(block: suspend () -> Unit) {
-        if (busy) return
+    private fun work(quiet: Boolean = false, block: suspend () -> Unit) {
+        // Never swallow a user action silently: they must know it did not
+        // run instead of assuming it succeeded. Internal refreshes stay
+        // quiet; they requeue through refreshQueued instead.
+        if (busy) {
+            if (!quiet) message = "Another operation is still in progress. Try again in a moment."
+            return
+        }
         busy = true
         viewModelScope.launch {
             try { block() }
@@ -209,20 +248,35 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun load() = work {
+    fun load() = work(quiet = true) {
         val (items, sources, journal) = withContext(Dispatchers.IO) {
             val json = try { library.openRead().use { JSONObject(it.readDocument(8 * 1024 * 1024)) } }
                 catch (e: FileNotFoundException) { if (library.baseFile.exists()) throw e else JSONObject() }
             val items = json.optJSONArray("configs") ?: JSONArray()
             val sources = json.optJSONArray("sources") ?: JSONArray()
-            val savedItems = (0 until items.length()).map {
-                val j = items.getJSONObject(it)
-                HookConfig.parse(j).copy(id = j.getString("id"), selected = j.getBoolean("selected"))
+            // One corrupt entry must not lock the whole library: skip it,
+            // keep everything else, and tell the user what was dropped.
+            var skipped = 0
+            val seenIds = HashSet<String>()
+            val savedItems = (0 until items.length()).mapNotNull {
+                runCatching {
+                    val j = items.getJSONObject(it)
+                    val parsed = HookConfig.parse(j)
+                        .copy(id = j.getString("id"), selected = j.getBoolean("selected"))
+                    // Duplicate ids would make edit/remove/enable act on
+                    // every copy at once; later copies get a fresh id.
+                    if (seenIds.add(parsed.id)) parsed
+                    else parsed.copy(id = java.util.UUID.randomUUID().toString())
+                }.getOrElse { skipped++; null }
             }
-            val savedSources = (0 until sources.length()).map {
-                val j = sources.getJSONObject(it)
-                Catalog.read(j.getString("url"), j.getJSONObject("document"))
+            val savedSources = (0 until sources.length()).mapNotNull {
+                runCatching {
+                    val j = sources.getJSONObject(it)
+                    Catalog.read(j.getString("url"), j.getJSONObject("document"))
+                }.getOrElse { skipped++; null }
             }
+            if (skipped > 0) message =
+                "$skipped damaged library entr${if (skipped == 1) "y was" else "ies were"} skipped. The rest loaded normally."
             Triple(savedItems, savedSources, json.optString("pendingSnapshot").takeIf(String::isNotEmpty))
         }
         pendingSnapshot = journal
@@ -267,13 +321,31 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     fun save(activate: Boolean) {
         val item = draft ?: return
         item.problem()?.let { message = it; return }
+        val duplicate = configs.any { other ->
+            other.id != item.id && other.name.equals(item.name, true) &&
+                other.targets() == item.targets() &&
+                other.rules.map { it.json().toString() } == item.rules.map { it.json().toString() }
+        }
+        if (duplicate) {
+            message = "An identical configuration already exists in the library."
+            return
+        }
         work {
             require(item.json().toString(2).toByteArray().size <= documentLimit) { "Configuration is too large to export." }
             if (activate) approve(item.targets(), item.id)
             val wasSelected = configs.any { it.id == item.id && it.selected }
-            storeConfig(item.copy(selected = activate), activate || wasSelected)
-            closeDraft()
-            message = if (activate) "Enabled. Restart the target app." else "Configuration saved."
+            val saved = item.copy(selected = activate)
+            storeConfig(saved, activate || wasSelected)
+            // Saving can wait on scope approval while the editor stays
+            // editable. Edits made meanwhile must not be discarded by
+            // closing the draft over them.
+            if (draft == item) {
+                closeDraft()
+                message = if (activate) "Enabled. Restart the target app." else "Configuration saved."
+            } else {
+                original = saved
+                message = "Saved. Your newer edits are still open and unsaved."
+            }
         }
     }
 
@@ -333,6 +405,32 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissTest() { testReport = null }
+    fun dismissBrowse() { browseResults = null }
+
+    /** Search the target APK for methods/constructors by name or class text. */
+    fun browse(packageName: String, query: String) = work {
+        require(query.isNotBlank()) { "Enter a search text." }
+        browseResults = withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val info = app.packageManager.getPackageInfo(packageName, 0)
+            val targetApp = requireNotNull(info.applicationInfo) { "Target APK is unavailable." }
+            val paths = listOf(targetApp.sourceDir) + targetApp.splitSourceDirs.orEmpty()
+            val loader = PathClassLoader(paths.joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(loader, true).use { dex ->
+                val byName = dex.findMethod { matcher {
+                    name(query, org.luckypray.dexkit.query.enums.StringMatchType.Contains)
+                } }
+                val byClass = dex.findMethod { matcher {
+                    declaredClass(query, org.luckypray.dexkit.query.enums.StringMatchType.Contains)
+                } }
+                (byName + byClass).distinctBy { it.descriptor }
+                    .sortedBy { it.descriptor }.take(200).map { data ->
+                        BrowseEntry(data.className, data.methodName, data.descriptor, data.isConstructor)
+                    }
+            }
+        }
+    }
 
     fun testRule(packageName: String, candidate: HookRule) = work {
         candidate.problem()?.let { throw IllegalArgumentException(it) }
@@ -343,27 +441,66 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             val targetApp = requireNotNull(info.applicationInfo) { "Target APK is unavailable." }
             val paths = listOf(targetApp.sourceDir) + targetApp.splitSourceDirs.orEmpty()
             val loader = PathClassLoader(paths.joinToString(File.pathSeparator), ClassLoader.getSystemClassLoader())
-            System.loadLibrary("dexkit")
-            DexKitBridge.create(loader, true).use { dex ->
-                val steps = mutableListOf<String>()
-                val matches = mutableListOf<String>()
-                var selected = emptyList<String>()
+            val steps = mutableListOf<String>()
+            val matches = mutableListOf<String>()
+            var selected = emptyList<String>()
+            var selectedMethods = emptyList<java.lang.reflect.Executable>()
+            // DexKit is only opened when a step actually needs it; a pure
+            // exact preview is reflection-only, like the runtime.
+            var dex: DexKitBridge? = null
+            try {
                 for (step in RuleSearch.steps(candidate)) {
                     try {
-                        val methods = RuleSearch.find(dex, candidate, step)
+                        // The preview must resolve exactly like the runtime:
+                        // an exact rule without opcodes also sees inherited
+                        // methods, which a declared-class DexKit search misses.
+                        val methods: List<java.lang.reflect.Executable> =
+                            if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
+                                RuleSearch.exactExecutables(candidate, loader)
+                            } else {
+                                if (dex == null) {
+                                    System.loadLibrary("dexkit")
+                                    dex = DexKitBridge.create(loader, true)
+                                }
+                                RuleSearch.find(dex, candidate, step).mapNotNull { data ->
+                                    runCatching<java.lang.reflect.Executable> {
+                                        if (data.isConstructor) data.getConstructorInstance(loader)
+                                        else data.getMethodInstance(loader)
+                                    }.getOrNull()
+                                }
+                            }
                         val picked = RuleSearch.select(candidate, methods)
                         steps += "${step.label}: ${methods.size} match(es), ${picked.size} selected"
-                        matches += methods.map { "${step.name}: ${it.descriptor}" }
+                        matches += methods.map { "${step.name}: ${RuleSearch.descriptor(it)}" }
                         if (picked.isNotEmpty()) {
-                            selected = picked.map { it.descriptor }
+                            selected = picked.map { RuleSearch.descriptor(it) }
+                            selectedMethods = picked
                             break
                         }
                     } catch (error: Exception) {
                         steps += "${step.label}: ${error.localizedMessage ?: error.javaClass.simpleName}"
                     }
                 }
-                RuleTestReport(packageName, info.versionName ?: "Installed", steps, matches, selected)
+            } finally {
+                dex?.close()
             }
+            // A preview that only finds the method can still fail at
+            // install time when the action does not fit it. Run the same
+            // prepare-time validation the runtime runs.
+            if (selectedMethods.isNotEmpty()) {
+                val engine = CustomHookEngine()
+                selectedMethods.forEach { method ->
+                    steps += try {
+                        engine.prepare(candidate, method)
+                        "Action ${candidate.action.label}: valid for ${RuleSearch.descriptor(method)}"
+                    } catch (error: Exception) {
+                        "Action ${candidate.action.label}: INVALID for ${RuleSearch.descriptor(method)} (${error.javaClass.simpleName})"
+                    } catch (error: LinkageError) {
+                        "Action ${candidate.action.label}: INVALID for ${RuleSearch.descriptor(method)} (${error.javaClass.simpleName})"
+                    }
+                }
+            }
+            RuleTestReport(packageName, info.versionName ?: "Installed", steps, matches, selected)
         }
     }
 }

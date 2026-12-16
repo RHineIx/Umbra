@@ -34,6 +34,11 @@ internal class GboardSpacebarHook(private val module: XposedModule, private val 
     }
     @Volatile private var recentResource: ResourceMatch? = null
     private val hiddenLabels = WeakHashMap<View, Float>()
+    // Per-root label cache: draw() runs per frame, rescanning the view
+    // hierarchy and allocating a queue each time is wasted work once the
+    // labels are known and hidden.
+    private class LabelCache(val tint: Int, val labels: List<WeakReference<TextView>>)
+    private val labelCache = WeakHashMap<View, LabelCache>()
 
     fun install(): XposedInterface.HookHandle? {
         if (PrefsManager.getHookInt(module, Constants.KEY_GBOARD_SPACEBAR_ENABLED, 0) != 1) return null
@@ -110,6 +115,15 @@ internal class GboardSpacebarHook(private val module: XposedModule, private val 
     }
 
     private fun prepareLabels(root: View): Int? {
+        synchronized(labelCache) {
+            labelCache[root]?.let { cache ->
+                val alive = cache.labels.mapNotNull { it.get() }
+                // Fast path only while every known label is still hidden;
+                // a re-themed or rebuilt hierarchy rescans below.
+                if (alive.size == cache.labels.size && alive.all { it.alpha == 0f }) return cache.tint
+                labelCache.remove(root)
+            }
+        }
         if (root !is ViewGroup) {
             if (unsupported.compareAndSet(false, true)) log("[WARN] Unsupported spacebar view type; leaving the original key unchanged.")
             return null
@@ -142,7 +156,11 @@ internal class GboardSpacebarHook(private val module: XposedModule, private val 
                 view.alpha = 0f
             }
         }
-        return tint ?: Color.GRAY
+        val resolvedTint = tint ?: Color.GRAY
+        synchronized(labelCache) {
+            labelCache[root] = LabelCache(resolvedTint, labels.map { WeakReference(it) })
+        }
+        return resolvedTint
     }
 
     private fun iconBounds(view: View): RectF {
@@ -166,6 +184,7 @@ internal class GboardSpacebarHook(private val module: XposedModule, private val 
     }
 
     private fun restoreLabels() {
+        synchronized(labelCache) { labelCache.clear() }
         val labels = synchronized(hiddenLabels) {
             hiddenLabels.entries.map { it.key to it.value }.also { hiddenLabels.clear() }
         }

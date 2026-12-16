@@ -6,6 +6,7 @@ import java.io.File
 internal object DynamicCacheRules {
     const val SCHEMA = 2
     const val BUILD_KEY = "umbra_engine_build"
+    const val NEGATIVE_KEY = "umbra_engine_negative"
 
     fun sha256(file: File): String = ApkDigest.sha256(file)
 
@@ -16,7 +17,7 @@ internal object DynamicCacheRules {
             splitHashes.sorted().joinToString(",")).joinToString(":")
 
     fun hasTargets(values: Map<String, *>): Boolean = values.any { (key, value) ->
-        key != BUILD_KEY && key != "app_version" && when (value) {
+        key != BUILD_KEY && key != NEGATIVE_KEY && key != "app_version" && when (value) {
             is String -> value.isNotBlank()
             is Set<*> -> value.any { it is String && it.isNotBlank() }
             else -> false

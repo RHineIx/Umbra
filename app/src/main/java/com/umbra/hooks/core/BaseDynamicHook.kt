@@ -116,6 +116,29 @@ abstract class BaseDynamicHook : AppHook {
         if (!detached) onPackageLoaded(targetClassLoader)
     }
 
+    override fun handleHotReload(
+        module: XposedModule,
+        param: XposedModuleInterface.PackageLoadedParam,
+        context: Context,
+    ) {
+        if (detached || param.packageName !in targetPackages || !started.compareAndSet(false, true)) return
+        xposedModule = module
+        targetClassLoader = context.classLoader
+        logsEnabled = PrefsManager.getHookInt(module, Constants.KEY_GLOBAL_LOGS, 0) == 1
+        // Mirror the cold-start order (early hooks first, then the attached
+        // initialization) but run the attached step now: Application.attach
+        // already happened in this process and will not fire again.
+        if (!detached) onPackageLoaded(targetClassLoader)
+        if (!detached && attached.compareAndSet(false, true)) {
+            try {
+                onAppAttached(context)
+            } catch (t: Throwable) {
+                logError("[ERROR] Hot-reload initialization failed.", t)
+            }
+        }
+        logInfo("[HOT-RELOAD] Reinstalled after module update without process restart.")
+    }
+
     open fun onPackageLoaded(classLoader: ClassLoader) {}
 
     private fun identity(context: Context): String? = runCatching {
@@ -123,10 +146,26 @@ abstract class BaseDynamicHook : AppHook {
         @Suppress("DEPRECATION")
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
         val app = context.applicationInfo
-        DynamicCacheRules.buildKey(context.packageName, code, info.versionName, info.lastUpdateTime,
+        val paths = listOf(app.sourceDir) + app.splitSourceDirs.orEmpty()
+        // Hashing every split on every process start is main-thread I/O
+        // before the target finishes launching. The content hash is still
+        // what the cache binds to; it is simply memoized against the
+        // files' path/length/mtime/version stat, and recomputed whenever
+        // any of those change (which every real update does).
+        val stat = (listOf(context.packageName, code.toString(), info.lastUpdateTime.toString(),
+            discoveryRulesVersion.toString()) + paths.map { path ->
+            val file = File(path); "$path:${file.length()}:${file.lastModified()}"
+        }).joinToString("|")
+        val memo = context.getSharedPreferences(prefsCacheName + "_identity", Context.MODE_PRIVATE)
+        if (memo.getString("stat", null) == stat) {
+            memo.getString("key", null)?.let { return@runCatching it }
+        }
+        val key = DynamicCacheRules.buildKey(context.packageName, code, info.versionName, info.lastUpdateTime,
             DynamicCacheRules.sha256(File(app.sourceDir)),
             app.splitSourceDirs.orEmpty().map { DynamicCacheRules.sha256(File(it)) },
             discoveryRulesVersion)
+        memo.edit().putString("stat", stat).putString("key", key).apply()
+        key
     }.getOrNull()
 
     private fun hasCandidates(prefs: SharedPreferences): Boolean =
@@ -161,6 +200,14 @@ abstract class BaseDynamicHook : AppHook {
         // synchronous cache-hit installation timing. Fresh scanning is asynchronous.
         val key = identity(context)
         if (detached) return
+        // A completed scan that found nothing is a valid result for this
+        // exact build; rescanning DexKit on every launch only burns
+        // battery. An app update or rules change alters the key.
+        if (key != null && prefs.getString(DynamicCacheRules.BUILD_KEY, null) == key &&
+            prefs.getBoolean(DynamicCacheRules.NEGATIVE_KEY, false)) {
+            logInfo("[CACHE] No targets for this build; discovery skipped.")
+            return
+        }
         if (key != null && prefs.getString(DynamicCacheRules.BUILD_KEY, null) == key && hasCandidates(prefs)) {
             val count = attempt { applyHooks(targetClassLoader, prefs) }
             if (count != null && (count > 0 || mayDeferInstallation)) {
@@ -213,7 +260,12 @@ abstract class BaseDynamicHook : AppHook {
                 if (detached || Thread.currentThread().isInterrupted) return
                 val usable = count != null && hasCandidates(staging) && (count > 0 || mayDeferInstallation)
                 if (usable && key != null) publishCache(prefs, staging, key)
-                else prefs.edit().clear().apply()
+                else if (count != null && key != null && !hasCandidates(staging)) {
+                    // Negative cache: scan completed, nothing to hook.
+                    prefs.edit().clear()
+                        .putString(DynamicCacheRules.BUILD_KEY, key)
+                        .putBoolean(DynamicCacheRules.NEGATIVE_KEY, true).apply()
+                } else prefs.edit().clear().apply()
                 if (!usable || count == 0) {
                     logInfo("[DISCOVERY] No confirmed immediate installation; no success notification.")
                     return
