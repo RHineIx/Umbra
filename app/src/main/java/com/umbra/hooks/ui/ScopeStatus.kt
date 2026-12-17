@@ -18,7 +18,5 @@ enum class ScopeStatus {
 internal object ScopePackages {
     const val GBOARD = "com.google.android.inputmethod.latin"
     const val GOOGLE_PLAY = "com.android.vending"
-    const val PYDROID = "ru.iiec.pydroid3"
     const val GRAFIKA = "org.picquantmedia.grafika"
-    const val SHOWLY = "com.michaldrabik.showly2"
 }

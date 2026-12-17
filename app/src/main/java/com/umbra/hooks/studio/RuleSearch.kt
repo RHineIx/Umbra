@@ -101,6 +101,8 @@ internal object RuleSearch {
                 }
             }
             Lookup.AUTO -> error("AUTO is a search chain, not a search step")
+            Lookup.CLASS_BOOLEANS, Lookup.TEXT_NAME, Lookup.CLASS_NEUTRALIZE, Lookup.CONTROLLER ->
+                error("Discovery lookups search through DiscoverySearch")
         }
         // The cap applies after filtering: a common string literal can
         // legitimately appear in thousands of methods while the rule's

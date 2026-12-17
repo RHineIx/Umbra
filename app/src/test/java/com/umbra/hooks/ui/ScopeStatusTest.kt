@@ -5,7 +5,7 @@ import org.junit.Test
 
 class ScopeStatusTest {
     private val targets = setOf(ScopePackages.GBOARD, ScopePackages.GOOGLE_PLAY,
-        ScopePackages.PYDROID, ScopePackages.GRAFIKA, ScopePackages.SHOWLY)
+        ScopePackages.GRAFIKA)
 
     @Test fun membershipIsIndependentForEveryTarget() {
         for (selected in targets) {

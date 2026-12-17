@@ -10,9 +10,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <package android:name="com.android.vending" />
-        <package android:name="ru.iiec.pydroid3" />
         <package android:name="org.picquantmedia.grafika" />
-        <package android:name="com.michaldrabik.showly2" />
     </queries>
 
     <application

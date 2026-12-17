@@ -536,7 +536,17 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                         // selection as the runtime, so the preview picks
                         // exactly what installation would pick.
                         val result: CandidateResult =
-                            if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
+                            if (candidate.isDiscovery) {
+                                if (dex == null) {
+                                    System.loadLibrary("dexkit")
+                                    dex = DexKitBridge.create(loader, true)
+                                }
+                                val discovery = DiscoverySearch.find(dex, candidate, loader)
+                                discovery.diagnostics.forEach { steps += it }
+                                CandidateResult(discovery.methods,
+                                    if (discovery.partial) CandidateCompleteness.PARTIAL
+                                    else CandidateCompleteness.COMPLETE)
+                            } else if (step == Lookup.EXACT && candidate.opcodes.isBlank()) {
                                 val exact = RuleSearch.exactExecutables(candidate, loader)
                                 CandidateSelection.result(exact,
                                     if (exact.size > CandidateSelection.LIMIT)
@@ -563,7 +573,8 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                                 })
                             }
                         val methods = result.candidates
-                        val picked = CandidateSelection.select(candidate, result)
+                        val picked = if (candidate.isDiscovery) methods
+                            else CandidateSelection.select(candidate, result)
                         steps += "${step.label}: ${methods.size} match(es) " +
                             "(${result.completeness.name.lowercase()}), ${picked.size} selected"
                         matches += methods.map { "${step.name}: ${RuleSearch.descriptor(it)}" }

@@ -12,7 +12,7 @@ class UpdateProvider : ContentProvider() {
     companion object {
         internal val URI = Uri.parse("content://com.umbra.hooks.updates")
         // No keyboard or checkout interruptions during updates.
-        internal val TARGETS = setOf("ru.iiec.pydroid3", "org.picquantmedia.grafika", "com.michaldrabik.showly2")
+        internal val TARGETS = setOf("org.picquantmedia.grafika")
     }
 
     override fun onCreate() = true

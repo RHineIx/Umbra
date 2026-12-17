@@ -6,7 +6,24 @@ import java.util.UUID
 
 internal enum class Lookup(val label: String) {
     EXACT("Class & name"), TEXT("DexKit text"), CLASS_FIRST("Class → method"),
-    SIGNATURE("DexKit signature"), AUTO("Exact → class text → text → signature")
+    SIGNATURE("DexKit signature"), AUTO("Exact → class text → text → signature"),
+    // Discovery lookups: DexKit finds the targets by evidence, like the
+    // built-in premium hooks. CLASS_BOOLEANS finds classes using the
+    // needle string and hooks every eligible no-arg boolean method of
+    // each; TEXT_NAME finds methods with the configured name that use
+    // the needle string, whatever their parameters. Older app versions
+    // reject these values at import instead of misinterpreting them.
+    CLASS_BOOLEANS("DexKit class → boolean methods"),
+    TEXT_NAME("DexKit text + method name"),
+    // CLASS_NEUTRALIZE finds one class by string evidence (or a known
+    // fallback class) and neutralizes its name-matched methods:
+    // boolean returns are forced, void/reference returns become null
+    // (the Pairip LicenseClient shape). CONTROLLER finds classes that
+    // declare a (parameterClass) -> void method and, per class, hooks
+    // those methods to null plus every eligible boolean getter
+    // (the Pydroid controller shape).
+    CLASS_NEUTRALIZE("DexKit class → neutralize methods"),
+    CONTROLLER("DexKit controller → booleans + parameter methods")
 }
 
 internal enum class Selection(val label: String) {
@@ -95,11 +112,177 @@ internal data class HookRule(
     /** Optional JSON {"index":0,"equals":value}; action runs only on match. */
     val condition: String = "",
     val trace: Boolean = false,
+    /**
+     * Optional discovery group: enabled rules sharing a group are one
+     * evidence set. If some group rules find targets and others do not,
+     * the found ones install and the missing ones retry after the
+     * partial-cache interval instead of being sealed by negative-cache
+     * backoff — the built-in hooks' partial-cache policy.
+     */
+    val group: String = "",
+    /** Discovery caps; blank means the DiscoveryRules defaults. */
+    val maxClasses: String = "",
+    val maxPerClass: String = "",
+    val maxTotal: String = "",
+    /** Discovery only: skip android/androidx/google/kotlin library classes. */
+    val excludeLibraryClasses: Boolean = true,
+    /**
+     * CLASS_BOOLEANS alternative evidence: a boolean method name whose
+     * declaring class is the premium class (Grafika nativeIsProActive).
+     * Mutually exclusive with [needle]; the first validating owner is
+     * taken, and the anchor alone survives a class that does not
+     * validate as a whole.
+     */
+    val anchorMethod: String = "",
+    /** CLASS_BOOLEANS: take the first validating class only (one
+     *  evidence side), instead of every validating class. */
+    val firstClassOnly: Boolean = false,
+    /** CLASS_NEUTRALIZE: known class name tried when string evidence
+     *  finds no candidate (Pairip's LicenseClient). */
+    val fallbackOwner: String = "",
+    /** CLASS_NEUTRALIZE: one name substring per line, matched
+     *  case-insensitively against declared method names. */
+    val namePatterns: String = "",
+    /** CONTROLLER: the single parameter type of the controller's
+     *  navigation-style methods (Pydroid's NavigationView). */
+    val parameterClass: String = "",
+    /** CONTROLLER: skip owners whose class name contains this text
+     *  (Pydroid excludes Activity owners). */
+    val excludeOwnerContains: String = "",
+    /**
+     * Discovery only: resolve and cache as usual, but install only after
+     * the target Application.onCreate returns. Grafika's nativeInit
+     * compares Java premium state with its native snapshot during
+     * onCreate and opens the integrity activity on a mismatch, so its
+     * premium rules must not be live yet; the built-in hook deferred
+     * exactly this way. Non-deferred sibling rules (Pairip) install at
+     * the earliest opportunity instead.
+     */
+    val deferUntilAppInit: Boolean = false,
 ) {
+    val isDiscovery: Boolean
+        get() = lookup == Lookup.CLASS_BOOLEANS || lookup == Lookup.TEXT_NAME ||
+            lookup == Lookup.CLASS_NEUTRALIZE || lookup == Lookup.CONTROLLER
+
+    /** Discovery string evidence, one required string per line. */
+    fun needles(): List<String> =
+        needle.lines().map(String::trim).filter(String::isNotEmpty)
+
+    fun patterns(): List<String> =
+        namePatterns.lines().map(String::trim).filter(String::isNotEmpty)
+
     fun problem(): String? {
         val normalizedClass = owner.trim().removePrefix("L").takeIf { owner.trim().endsWith(';') }
             ?.removeSuffix(";")?.replace('/', '.') ?: owner.trim()
         if (name.isBlank()) return "Give this rule a name."
+        if (group.isNotEmpty() && !Regex("[A-Za-z0-9_-]{1,64}").matches(group))
+            return "Group may use letters, digits, - and _ (up to 64 characters)."
+        for ((field, limit) in listOf(
+            maxClasses to DiscoveryRules.MAX_CLASSES_LIMIT,
+            maxPerClass to DiscoveryRules.MAX_PER_CLASS_LIMIT,
+            maxTotal to DiscoveryRules.MAX_TOTAL_LIMIT,
+        )) {
+            if (field.isNotEmpty() && (field.toIntOrNull() ?: 0) !in 1..limit)
+                return "Discovery caps must be whole numbers between 1 and $limit."
+        }
+        if (!isDiscovery && (anchorMethod.isNotEmpty() || firstClassOnly ||
+                fallbackOwner.isNotEmpty() || namePatterns.isNotEmpty() ||
+                parameterClass.isNotEmpty() || excludeOwnerContains.isNotEmpty() ||
+                deferUntilAppInit))
+            return "Discovery fields apply to discovery rules only."
+        if (isDiscovery) {
+            if (targetKind != TargetKind.METHOD)
+                return "Discovery rules target methods, not constructors."
+            if (selection != Selection.ALL)
+                return "Discovery rules install every selected target; use All selection."
+            if (owner.isNotBlank())
+                return "Discovery finds the class by evidence; leave the class name empty."
+            if (condition.isNotBlank() || opcodes.isNotBlank() || matchParameters ||
+                count.isNotEmpty() || flags.isNotEmpty())
+                return "Discovery rules do not combine with condition, opcodes, parameters, count or flags."
+            if (needles().size > 8 || needles().any { it.length > 256 })
+                return "Discovery string evidence is capped at 8 strings of 256 characters."
+            when (lookup) {
+                Lookup.CLASS_BOOLEANS -> {
+                    if (method.isNotBlank())
+                        return "Class discovery hooks every eligible boolean method; leave the method name empty."
+                    if (action !in setOf(Action.TRUE, Action.FALSE))
+                        return "Class discovery forces boolean methods; use Return true or Return false."
+                    if (returnType.isNotBlank() && returnType.trim() !in setOf("boolean", "Z"))
+                        return "Class discovery return type must be boolean."
+                    if (fallbackOwner.isNotEmpty() || namePatterns.isNotEmpty() ||
+                        parameterClass.isNotEmpty() || excludeOwnerContains.isNotEmpty())
+                        return "Fallback, name patterns and controller fields belong to other discovery rules."
+                    if (anchorMethod.isNotEmpty()) {
+                        if (!isIdentifier(anchorMethod.trim()))
+                            return "Enter a valid anchor method name."
+                        if (needles().isNotEmpty())
+                            return "Anchor discovery replaces string evidence; clear the text or the anchor."
+                    } else if (needles().isEmpty()) {
+                        return "Enter the text to match, or an anchor method."
+                    }
+                }
+                Lookup.TEXT_NAME -> {
+                    if (needles().isEmpty()) return "Enter the text to match."
+                    if (!isIdentifier(method.trim())) return "Enter a method name."
+                    if (action !in setOf(Action.NULL, Action.SKIP))
+                        return "Text + name discovery neutralizes methods; use Return null or Skip."
+                    if (returnType.isNotBlank())
+                        return "Text + name discovery accepts any void/reference return; leave the return type empty."
+                    if (maxClasses.isNotEmpty() || maxPerClass.isNotEmpty())
+                        return "Class caps apply to class discovery only."
+                    if (anchorMethod.isNotEmpty() || firstClassOnly ||
+                        fallbackOwner.isNotEmpty() || namePatterns.isNotEmpty() ||
+                        parameterClass.isNotEmpty() || excludeOwnerContains.isNotEmpty())
+                        return "Anchor, fallback, name patterns and controller fields belong to other discovery rules."
+                    if (maxTotal.isNotEmpty() &&
+                        (maxTotal.toIntOrNull() ?: 0) > DiscoveryRules.MAX_TARGETS_LIMIT)
+                        return "Text + name discovery is capped at ${DiscoveryRules.MAX_TARGETS_LIMIT} targets."
+                }
+                Lookup.CLASS_NEUTRALIZE -> {
+                    if (needles().isEmpty() && fallbackOwner.isBlank())
+                        return "Enter the text to match, or a fallback class."
+                    if (method.isNotBlank())
+                        return "Class neutralization matches method names by pattern; leave the method name empty."
+                    if (action !in setOf(Action.TRUE, Action.FALSE))
+                        return "Class neutralization forces boolean methods and nulls the rest; use Return true or Return false."
+                    if (returnType.isNotBlank())
+                        return "Class neutralization accepts boolean/void/reference returns; leave the return type empty."
+                    if (patterns().isEmpty() || patterns().size > 16 ||
+                        patterns().any { !Regex("[A-Za-z_$][A-Za-z0-9_$]{0,63}").matches(it) })
+                        return "Enter 1 to 16 method-name patterns, one per line."
+                    if (fallbackOwner.isNotBlank() && !isClassName(fallbackOwner.trim()))
+                        return "Enter a valid fallback class name."
+                    if (maxClasses.isNotEmpty() || maxPerClass.isNotEmpty())
+                        return "Class caps apply to class discovery only."
+                    if (anchorMethod.isNotEmpty() || firstClassOnly ||
+                        parameterClass.isNotEmpty() || excludeOwnerContains.isNotEmpty())
+                        return "Anchor and controller fields belong to other discovery rules."
+                    if (maxTotal.isNotEmpty() &&
+                        (maxTotal.toIntOrNull() ?: 0) > DiscoveryRules.MAX_TARGETS_LIMIT)
+                        return "Class neutralization is capped at ${DiscoveryRules.MAX_TARGETS_LIMIT} targets."
+                }
+                Lookup.CONTROLLER -> {
+                    if (needles().isNotEmpty())
+                        return "Controller discovery uses parameter evidence; clear the text."
+                    if (method.isNotBlank())
+                        return "Controller discovery finds methods by parameter type; leave the method name empty."
+                    if (action !in setOf(Action.TRUE, Action.FALSE))
+                        return "Controller discovery forces boolean methods and nulls parameter methods; use Return true or Return false."
+                    if (returnType.isNotBlank())
+                        return "Controller discovery accepts boolean/void returns; leave the return type empty."
+                    if (!isClassName(parameterClass.trim()))
+                        return "Enter the controller parameter class."
+                    if (excludeOwnerContains.length > 64 ||
+                        excludeOwnerContains.any { it == '\n' || it == '\r' })
+                        return "Owner exclusion is capped at 64 characters on one line."
+                    if (anchorMethod.isNotEmpty() || firstClassOnly ||
+                        fallbackOwner.isNotEmpty() || namePatterns.isNotEmpty())
+                        return "Anchor, fallback and name-pattern fields belong to other discovery rules."
+                }
+                else -> Unit
+            }
+        }
         if (count.isNotEmpty() && (count.toIntOrNull() ?: -1) < 0) return "Enter a non-negative parameter count."
         if (matchParameters && count.isNotEmpty()) {
             val n = parameters.lineSequence().count(String::isNotBlank)
@@ -191,6 +374,12 @@ internal data class HookRule(
         .put("returnType", returnType).put("flags", JSONArray(flags.sorted()))
         .put("selection", selection.name).put("index", index).put("action", action.name).put("value", value).put("count", count).put("opcodes", opcodes)
         .put("enabled", enabled).put("targetKind", targetKind.name).put("condition", condition).put("trace", trace)
+        .put("group", group).put("maxClasses", maxClasses).put("maxPerClass", maxPerClass)
+        .put("maxTotal", maxTotal).put("excludeLibraryClasses", excludeLibraryClasses)
+        .put("anchorMethod", anchorMethod).put("firstClassOnly", firstClassOnly)
+        .put("fallbackOwner", fallbackOwner).put("namePatterns", namePatterns)
+        .put("parameterClass", parameterClass).put("excludeOwnerContains", excludeOwnerContains)
+        .put("deferUntilAppInit", deferUntilAppInit)
 
     companion object {
         val allowedFlags = listOf("public", "protected", "private", "static", "final")
@@ -211,6 +400,16 @@ internal data class HookRule(
             return isClassName(clean)
         }
 
+        /** Optional boolean that rejects non-boolean JSON instead of
+         *  silently coercing it: a mistyped defer flag would install
+         *  premium hooks before the target finished initializing. */
+        private fun strictBoolean(j: JSONObject, key: String): Boolean {
+            if (!j.has(key) || j.isNull(key)) return false
+            val value = j.get(key)
+            require(value is Boolean) { "$key must be true or false." }
+            return value
+        }
+
         fun from(j: JSONObject): HookRule {
             val flags = strings(j.getJSONArray("flags")).toSet()
             require(flags.all { it in allowedFlags }) { "Unknown access flag." }
@@ -221,7 +420,13 @@ internal data class HookRule(
                 j.getString("index"), Action.valueOf(j.getString("action")), j.getString("value"), j.optString("count"), j.optString("opcodes"),
                 j.optBoolean("enabled", true),
                 runCatching { TargetKind.valueOf(j.optString("targetKind", "METHOD")) }.getOrDefault(TargetKind.METHOD),
-                j.optString("condition"), j.optBoolean("trace", false))
+                j.optString("condition"), j.optBoolean("trace", false),
+                j.optString("group"), j.optString("maxClasses"), j.optString("maxPerClass"),
+                j.optString("maxTotal"), j.optBoolean("excludeLibraryClasses", true),
+                j.optString("anchorMethod"), j.optBoolean("firstClassOnly", false),
+                j.optString("fallbackOwner"), j.optString("namePatterns"),
+                j.optString("parameterClass"), j.optString("excludeOwnerContains"),
+                strictBoolean(j, "deferUntilAppInit"))
         }
     }
 }

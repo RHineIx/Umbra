@@ -214,19 +214,6 @@ fun UmbraScreen(
                 GooglePlaySettingsContent(playScope)
             }
             Spacer(Modifier.height(16.dp))
-            Surface(onClick = onStudioClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.studio_custom_hooks), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.studio_custom_hooks_summary), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
             ExpandableHookCard(
                 title = R.string.other_hooks_title,
                 description = R.string.other_hooks_description,
@@ -240,6 +227,19 @@ fun UmbraScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     otherHooks.forEach { hook -> OtherHookRow(hook, state.scopeStatus(hook.packageName)) }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(onClick = onStudioClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.studio_custom_hooks), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.studio_custom_hooks_summary), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp))
                 }
             }
         }

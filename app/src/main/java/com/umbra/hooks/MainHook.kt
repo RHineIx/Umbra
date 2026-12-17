@@ -10,8 +10,6 @@ import com.umbra.hooks.studio.CustomHookEngine
 import com.umbra.hooks.studio.StudioDiagnostics
 import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
-import com.umbra.hooks.apps.PydroidHook
-import com.umbra.hooks.apps.ShowlyHook
 import com.umbra.hooks.core.AppHook
 import com.umbra.hooks.update.InjectedUpdateHook
 import com.umbra.hooks.update.UpdateProvider
@@ -30,9 +28,7 @@ class MainHook : XposedModule() {
     private val hooksFactory: Map<String, () -> AppHook> =
         mapOf(
             "com.google.android.inputmethod.latin" to { GboardHook() },
-            "ru.iiec.pydroid3" to { PydroidHook() },
             "org.picquantmedia.grafika" to { GrafikaHook() },
-            "com.michaldrabik.showly2" to { ShowlyHook() },
         )
 
     // API 102: Tracking active module instances for hot-reload scenarios securely
@@ -106,11 +102,14 @@ class MainHook : XposedModule() {
     }
 
     /** Caller must hold [lifecycleLock]. */
-    private fun installCustomLocked(param: XposedModuleInterface.PackageReadyParam) {
+    private fun installCustomLocked(
+        param: XposedModuleInterface.PackageReadyParam,
+        appInitCompleted: Boolean = false,
+    ) {
         if (param.packageName in customHooks) return
         val engine = CustomHookEngine()
         try {
-            if (engine.install(this, param)) customHooks[param.packageName] = engine
+            if (engine.install(this, param, appInitCompleted)) customHooks[param.packageName] = engine
         } catch (error: Throwable) {
             engine.detach()
             log(Log.ERROR, StudioDiagnostics.TAG, "[${param.packageName}] Runtime initialization failed", error)
@@ -175,7 +174,7 @@ class MainHook : XposedModule() {
         synchronized(lifecycleLock) {
             if (retired) return
             installBuiltInLocked(loaded, application)
-            installCustomLocked(ready)
+            installCustomLocked(ready, appInitCompleted = true)
             installGooglePlayLocked(packageName, classLoader, application)
         }
         log(Log.INFO, TAG, "[HOT-RELOAD] Reinstalled hooks in $packageName (${param.processName}) after module update.")

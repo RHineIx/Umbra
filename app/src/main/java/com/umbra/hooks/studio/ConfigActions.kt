@@ -98,8 +98,7 @@ internal fun ConfigActions(
 }
 
 private val BUILT_IN_SCOPE = setOf(
-    "com.google.android.inputmethod.latin", "com.android.vending",
-    "ru.iiec.pydroid3", "org.picquantmedia.grafika", "com.michaldrabik.showly2",
+    "com.google.android.inputmethod.latin", "com.android.vending", "org.picquantmedia.grafika",
 )
 
 @Composable

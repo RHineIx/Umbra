@@ -48,15 +48,12 @@
     <string name="toast_gboard_saved_force_stop">Saved. Force-stop Gboard to apply changes.</string>
     <string name="toast_gboard_settings_unavailable">Saved, but Gboard app settings could not be opened.</string>
 
-    <string name="title_pydroid">Pydroid 3</string>
-    <string name="desc_pydroid_features">Premium unlock, No-Ads &amp; Redirects.</string>
+    
+    
     
     <string name="title_grafika">Grafika</string>
     <string name="desc_grafika_features">Premium unlock &amp; UI cleanup.</string>
-    
-    <string name="title_showly">Showly</string>
-    <string name="desc_showly_features">Premium unlock &amp; Sync bypass.</string>
-    
+
     <string name="logs_save_failed">Could not save the log setting. Tap to retry.</string>
     <string name="title_lsp_logs">LSP Logs</string>
     <string name="desc_enable_logs">Write diagnostics to LSPosed. Restart target apps after changing this setting.</string>
@@ -87,7 +84,7 @@
     <string name="billing_version">Play Store version: %1$s</string>
     <string name="billing_missing">The selected account is no longer available. The original Play Store behavior is used.</string>
     <string name="other_hooks_title">Other Hooks</string>
-    <string name="other_hooks_description">Pydroid 3, Grafika and Showly</string>
+    <string name="other_hooks_description">Grafika</string>
     <string name="billing_enable_to_choose">Enable Account override to choose an account.</string>
     <string name="billing_status_title">Hook status</string>
     <string name="update_available">%1$s available</string>
@@ -183,6 +180,19 @@
     <string name="studio_class_name">Class name or descriptor</string>
     <string name="studio_method_name">Method name</string>
     <string name="studio_text_in_method">Text in method</string>
+    <string name="studio_discovery_hint">DexKit discovers the targets by this text evidence, like the built-in premium hooks. Every validated target is installed.</string>
+    <string name="studio_group">Discovery group (optional)</string>
+    <string name="studio_max_classes">Max discovered classes</string>
+    <string name="studio_max_per_class">Max boolean methods per class</string>
+    <string name="studio_max_total">Max targets total</string>
+    <string name="studio_exclude_library">Exclude library classes</string>
+    <string name="studio_defer_until_app_init">Install after app initialization</string>
+    <string name="studio_anchor_method">Anchor boolean method (optional, replaces text)</string>
+    <string name="studio_first_class_only">First validating class only</string>
+    <string name="studio_fallback_class">Fallback class (optional)</string>
+    <string name="studio_name_patterns">Method name patterns · one per line</string>
+    <string name="studio_parameter_class">Controller parameter class</string>
+    <string name="studio_exclude_owner">Exclude owners containing (optional)</string>
     <string name="studio_auto_lookup_hint">Tries exact first (including inherited methods), then the text inside that class, then the text anywhere, then the full signature. The first step with a selected match wins.</string>
     <string name="studio_hide_advanced_matching">Hide advanced matching</string>
     <string name="studio_advanced_matching">Advanced matching</string>

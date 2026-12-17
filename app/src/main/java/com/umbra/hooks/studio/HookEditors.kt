@@ -300,10 +300,21 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                 }
                 if (rule.lookup in setOf(Lookup.EXACT, Lookup.CLASS_FIRST, Lookup.AUTO))
                     Field(stringResource(R.string.studio_class_name), rule.owner, { change(rule.copy(owner = it)) })
-                if (rule.targetKind == TargetKind.METHOD && rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO))
+                if (rule.targetKind == TargetKind.METHOD && rule.lookup in setOf(Lookup.EXACT, Lookup.AUTO, Lookup.TEXT_NAME))
                     Field(stringResource(R.string.studio_method_name), rule.method, { change(rule.copy(method = it)) })
-                if (rule.lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO))
-                    Field(stringResource(R.string.studio_text_in_method), rule.needle, { change(rule.copy(needle = it)) })
+                if (rule.lookup in setOf(Lookup.TEXT, Lookup.CLASS_FIRST, Lookup.AUTO, Lookup.CLASS_BOOLEANS, Lookup.TEXT_NAME, Lookup.CLASS_NEUTRALIZE))
+                    Field(stringResource(R.string.studio_text_in_method), rule.needle, { change(rule.copy(needle = it)) }, rule.isDiscovery)
+                if (rule.lookup == Lookup.CLASS_BOOLEANS)
+                    Field(stringResource(R.string.studio_anchor_method), rule.anchorMethod, { change(rule.copy(anchorMethod = it)) })
+                if (rule.lookup == Lookup.CLASS_NEUTRALIZE) {
+                    Field(stringResource(R.string.studio_fallback_class), rule.fallbackOwner, { change(rule.copy(fallbackOwner = it)) })
+                    Field(stringResource(R.string.studio_name_patterns), rule.namePatterns, { change(rule.copy(namePatterns = it)) }, true)
+                }
+                if (rule.lookup == Lookup.CONTROLLER) {
+                    Field(stringResource(R.string.studio_parameter_class), rule.parameterClass, { change(rule.copy(parameterClass = it)) })
+                    Field(stringResource(R.string.studio_exclude_owner), rule.excludeOwnerContains, { change(rule.copy(excludeOwnerContains = it)) })
+                }
+                if (rule.isDiscovery) Caption(stringResource(R.string.studio_discovery_hint))
                 if (rule.lookup == Lookup.AUTO) Caption(stringResource(R.string.studio_auto_lookup_hint))
                 TextButton(onClick = { advanced = !advanced }) { Text(stringResource(if (advanced) R.string.studio_hide_advanced_matching else R.string.studio_advanced_matching)) }
                 if (advanced || rule.lookup in setOf(Lookup.SIGNATURE, Lookup.AUTO)) {
@@ -336,6 +347,26 @@ internal fun RuleEditor(model: StudioLibrary, config: HookConfig, rule: HookRule
                     }
                     Field(stringResource(R.string.studio_parameter_count), rule.count, { change(rule.copy(count = it)) })
                     Field(stringResource(R.string.studio_opcodes), rule.opcodes, { change(rule.copy(opcodes = it)) }, true)
+                    Field(stringResource(R.string.studio_group), rule.group, { change(rule.copy(group = it)) })
+                    if (rule.lookup in setOf(Lookup.CLASS_BOOLEANS, Lookup.CONTROLLER)) {
+                        Field(stringResource(R.string.studio_max_classes), rule.maxClasses, { change(rule.copy(maxClasses = it)) })
+                        Field(stringResource(R.string.studio_max_per_class), rule.maxPerClass, { change(rule.copy(maxPerClass = it)) })
+                    }
+                    if (rule.lookup == Lookup.CLASS_BOOLEANS) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.studio_first_class_only), Modifier.weight(1f))
+                        Switch(rule.firstClassOnly, { change(rule.copy(firstClassOnly = it)) })
+                    }
+                    if (rule.isDiscovery) {
+                        Field(stringResource(R.string.studio_max_total), rule.maxTotal, { change(rule.copy(maxTotal = it)) })
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.studio_exclude_library), Modifier.weight(1f))
+                            Switch(rule.excludeLibraryClasses, { change(rule.copy(excludeLibraryClasses = it)) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.studio_defer_until_app_init), Modifier.weight(1f))
+                            Switch(rule.deferUntilAppInit, { change(rule.copy(deferUntilAppInit = it)) })
+                        }
+                    }
                 }
             }
             StudioCard {
