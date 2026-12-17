@@ -433,6 +433,41 @@ internal data class HookRule(
 
 internal fun strings(a: JSONArray) = (0 until a.length()).map(a::getString)
 
+/**
+ * Where a library configuration came from, when it was imported from a
+ * catalog. Library bookkeeping only: it is stored beside the config in
+ * the local library file, never inside the exported/runtime document,
+ * so sharing a config does not share (or forge) its update source.
+ * Manually imported or hand-written configs have no origin and are
+ * never checked for catalog updates.
+ */
+internal data class ConfigOrigin(
+    val catalogUrl: String,
+    val entryUrl: String,
+    val entryName: String,
+    val version: String,
+) {
+    fun json() = JSONObject().put("catalogUrl", catalogUrl).put("entryUrl", entryUrl)
+        .put("entryName", entryName).put("version", version)
+
+    companion object {
+        /** Lenient reader for our own library file: a damaged origin
+         *  drops update tracking, never the configuration itself. */
+        fun from(j: JSONObject?): ConfigOrigin? {
+            if (j == null) return null
+            fun text(key: String) = (j.opt(key) as? String)?.trim().orEmpty()
+            val origin = ConfigOrigin(text("catalogUrl"), text("entryUrl"),
+                text("entryName"), text("version"))
+            val valid = origin.catalogUrl.startsWith("https://") &&
+                origin.entryUrl.startsWith("https://") &&
+                origin.entryName.isNotEmpty() && origin.version.isNotEmpty() &&
+                listOf(origin.catalogUrl, origin.entryUrl, origin.entryName, origin.version)
+                    .all { it.length <= 2048 }
+            return origin.takeIf { valid }
+        }
+    }
+}
+
 internal data class HookConfig(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
@@ -440,6 +475,7 @@ internal data class HookConfig(
     val rules: List<HookRule> = emptyList(),
     val selected: Boolean = false,
     val mainProcessOnly: Boolean = false,
+    val origin: ConfigOrigin? = null,
 ) {
     fun targets() = packages.lines().map(String::trim).filter(String::isNotEmpty).distinct()
     fun problem(): String? {

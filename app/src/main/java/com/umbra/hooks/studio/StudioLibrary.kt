@@ -14,6 +14,9 @@ import com.umbra.hooks.utils.Constants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -27,11 +30,77 @@ import javax.net.ssl.HttpsURLConnection
 import org.luckypray.dexkit.DexKitBridge
 import dalvik.system.PathClassLoader
 
-internal data class CatalogEntry(val name: String, val version: String, val packages: List<String>, val url: String)
+internal data class CatalogEntry(
+    val name: String, val version: String, val packages: List<String>, val url: String,
+    // Optional catalog metadata; blank when the catalog omits it.
+    val author: String = "", val description: String = "", val testedAppVersion: String = "",
+)
+
+/** A newer catalog version of a library configuration. */
+internal data class ConfigUpdate(val catalogUrl: String, val entry: CatalogEntry)
+
+/**
+ * Dotted version comparison for catalog versions ("1.0", "1.1", "2.0.1").
+ * Each segment compares by its leading number, missing segments count as
+ * zero, and a plain release outranks a suffixed one ("1.0" > "1.0-beta").
+ * Non-numeric segments compare lexically so the order stays deterministic
+ * instead of failing on a catalog's free-form version string.
+ */
+internal fun compareConfigVersions(a: String, b: String): Int {
+    val left = a.trim().split('.')
+    val right = b.trim().split('.')
+    for (i in 0 until maxOf(left.size, right.size)) {
+        val l = left.getOrElse(i) { "0" }
+        val r = right.getOrElse(i) { "0" }
+        val lNumber = l.takeWhile(Char::isDigit).toLongOrNull() ?: 0L
+        val rNumber = r.takeWhile(Char::isDigit).toLongOrNull() ?: 0L
+        if (lNumber != rNumber) return lNumber.compareTo(rNumber)
+        val lSuffix = l.dropWhile(Char::isDigit)
+        val rSuffix = r.dropWhile(Char::isDigit)
+        if (lSuffix != rSuffix) return when {
+            lSuffix.isEmpty() -> 1
+            rSuffix.isEmpty() -> -1
+            else -> lSuffix.compareTo(rSuffix)
+        }
+    }
+    return 0
+}
+
+private fun normalizeCatalogUrl(url: String) = url.trim().trimEnd('/').lowercase()
+
+/**
+ * Which tracked library configurations have a newer version in [catalogs],
+ * keyed by config id. A config matches its catalog entry by download URL,
+ * falling back to entry name + target packages if the catalog moved the
+ * file. Configs without an origin (manual imports) are never checked.
+ */
+internal fun findConfigUpdates(
+    configs: List<HookConfig>, catalogs: List<Catalog>,
+): Map<String, ConfigUpdate> {
+    val updates = mutableMapOf<String, ConfigUpdate>()
+    for (config in configs) {
+        val origin = config.origin ?: continue
+        val catalog = catalogs.firstOrNull {
+            normalizeCatalogUrl(it.url) == normalizeCatalogUrl(origin.catalogUrl)
+        } ?: continue
+        val entry = catalog.entries.firstOrNull { it.url == origin.entryUrl }
+            ?: catalog.entries.firstOrNull {
+                it.name == origin.entryName && it.packages.toSet() == config.targets().toSet()
+            } ?: continue
+        if (compareConfigVersions(entry.version, origin.version) > 0)
+            updates[config.id] = ConfigUpdate(catalog.url, entry)
+    }
+    return updates
+}
 internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
     val matches: List<String>, val selected: List<String>)
 internal data class BrowseEntry(val owner: String, val name: String, val descriptor: String,
     val constructor: Boolean)
+/** Optional catalog text: only real strings count, trimmed and capped so
+ *  a hostile catalog cannot flood a card; anything else reads as absent. */
+private fun optionalText(entry: JSONObject, key: String, limit: Int): String =
+    (entry.opt(key) as? String)?.trim()?.take(limit).orEmpty()
+
 internal data class Catalog(val url: String, val name: String, val entries: List<CatalogEntry>, val document: JSONObject) {
     companion object {
         // The document text is depth-checked by JsonGuard at every parse
@@ -47,7 +116,10 @@ internal data class Catalog(val url: String, val name: String, val entries: List
                     require(apps.length() <= 1000) { "Catalog entry lists too many apps." }
                     CatalogEntry(entry.getString("name"), entry.getString("versionName"),
                         (0 until apps.length()).map { apps.getJSONObject(it).getString("packageName") },
-                        URL(URL(url), entry.getString("downloadUrl")).toString())
+                        URL(URL(url), entry.getString("downloadUrl")).toString(),
+                        author = optionalText(entry, "author", 100),
+                        description = optionalText(entry, "description", 1000),
+                        testedAppVersion = optionalText(entry, "testedAppVersion", 100))
                 }, document)
         }
     }
@@ -92,6 +164,10 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         private set
     var catalogs by mutableStateOf(emptyList<Catalog>())
         private set
+    /** Newer catalog versions found by the last update check, by config id. */
+    var configUpdates by mutableStateOf(emptyMap<String, ConfigUpdate>())
+        private set
+    private var checkingUpdates = false
     // Set when the user explicitly removes the built-in catalog source;
     // a dismissed default is never seeded again.
     private var defaultSourceDismissed = false
@@ -113,6 +189,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             else prefs.edit().putString("draft", JSONObject()
                 .put("id", value.id).put("name", value.name).put("packages", value.packages)
                 .put("selected", value.selected).put("mainProcessOnly", value.mainProcessOnly)
+                .put("origin", value.origin?.json())
                 .put("rules", JSONArray().also { a -> value.rules.forEach { a.put(it.json()) } })
                 .toString()).apply()
         }
@@ -241,6 +318,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                     rules = (0 until rules.length()).map { HookRule.from(rules.getJSONObject(it)) },
                     selected = j.optBoolean("selected", false),
                     mainProcessOnly = j.optBoolean("mainProcessOnly", false),
+                    origin = ConfigOrigin.from(j.optJSONObject("origin")),
                 )
                 original = draft
             }
@@ -285,7 +363,8 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val j = items.getJSONObject(it)
                     val parsed = HookConfig.parse(j)
-                        .copy(id = j.getString("id"), selected = j.getBoolean("selected"))
+                        .copy(id = j.getString("id"), selected = j.getBoolean("selected"),
+                            origin = ConfigOrigin.from(j.optJSONObject("origin")))
                     // Duplicate ids would make edit/remove/enable act on
                     // every copy at once; later copies get a fresh id.
                     if (seenIds.add(parsed.id)) parsed
@@ -340,10 +419,66 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Refreshes every added catalog and flags tracked configurations
+     * whose catalog version moved ahead. Runs when the Custom hooks
+     * screen opens — never periodically, never with notifications —
+     * and stays silent: offline or broken catalogs keep their last
+     * known entries and simply produce no badges.
+     */
+    fun checkConfigUpdates() {
+        if (checkingUpdates || !loaded || catalogs.isEmpty()) return
+        checkingUpdates = true
+        val sourcesAtStart = catalogs
+        viewModelScope.launch {
+            try {
+                val fresh = coroutineScope {
+                    sourcesAtStart.map { source ->
+                        async(Dispatchers.IO) {
+                            runCatching { Catalog.read(source.url, fetch(source.url)) }.getOrNull()
+                        }
+                    }.awaitAll()
+                }
+                // Sources added or removed while fetching win; only
+                // catalogs still present take their refreshed entries.
+                val merged = catalogs.map { current ->
+                    fresh.firstOrNull { it?.url == current.url } ?: current
+                }
+                configUpdates = findConfigUpdates(configs, merged)
+                // Persisting the refreshed catalogs must not race a user
+                // operation writing the library; the badges above are
+                // already correct for this visit either way.
+                if (!busy && merged != catalogs) runCatching { persist(configs, merged) }
+            } finally {
+                checkingUpdates = false
+            }
+        }
+    }
+
+    /** Imports the newer catalog version over [item], keeping its id and
+     *  enabled state; scope is re-approved if the update targets new apps. */
+    fun updateConfig(item: HookConfig) = work {
+        val update = configUpdates[item.id]
+            ?: throw IllegalStateException("No update is available for this configuration.")
+        val fetched = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(update.entry.url)) }
+        val updated = fetched.copy(id = item.id, selected = item.selected,
+            origin = ConfigOrigin(update.catalogUrl, update.entry.url,
+                update.entry.name, update.entry.version))
+        if (updated.selected) approve(updated.targets(), item.id)
+        storeConfig(updated, updated.selected)
+        configUpdates = configUpdates - item.id
+        message = if (updated.selected)
+            "Updated to v${update.entry.version}. Restart the target app."
+        else "Updated to v${update.entry.version}."
+    }
+
     private suspend fun persist(items: List<HookConfig>, sources: List<Catalog>, journal: String? = pendingSnapshot) {
         withContext(Dispatchers.IO) {
             val configsJson = JSONArray()
-            items.forEach { configsJson.put(it.json().put("id", it.id).put("selected", it.selected)) }
+            items.forEach {
+                configsJson.put(it.json().put("id", it.id).put("selected", it.selected)
+                    .put("origin", it.origin?.json()))
+            }
             val sourcesJson = JSONArray()
             sources.forEach { sourcesJson.put(JSONObject().put("url", it.url).put("document", it.document)) }
             val bytes = JSONObject().put("configs", configsJson).put("sources", sourcesJson)
@@ -432,6 +567,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun remove(item: HookConfig) = work {
+        configUpdates = configUpdates - item.id
         val items = configs.filterNot { it.id == item.id }
         persist(items, catalogs, if (item.selected) RuntimeSnapshot.encodeOrEmpty(items) else pendingSnapshot)
         if (item.selected) framework?.let { flush(it) }
@@ -468,9 +604,11 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         persist(configs, catalogs - source)
     }
 
-    fun openEntry(entry: CatalogEntry) = work {
+    fun openEntry(source: Catalog, entry: CatalogEntry) = work {
         val item = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }
-        edit(item)
+        // Remember where it came from so later catalog versions surface
+        // as updates on its Library card once it is saved.
+        edit(item.copy(origin = ConfigOrigin(source.url, entry.url, entry.name, entry.version)))
     }
 
     fun readPackages() = work {

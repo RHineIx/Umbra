@@ -115,6 +115,10 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
         }
     }
     BackHandler(onBack = back)
+    // Opening Custom hooks is the update-check moment: refresh the
+    // added catalogs once and badge tracked configs with newer
+    // versions. No background polling, no notifications.
+    LaunchedEffect(model.loaded) { if (model.loaded) model.checkConfigUpdates() }
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(model.message) {
         val msg = model.message ?: return@LaunchedEffect
@@ -249,6 +253,7 @@ private fun LibraryPage(model: StudioLibrary) {
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.importFile(uri) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val item = model.configs.find { it.id == exporting }
@@ -287,7 +292,10 @@ private fun LibraryPage(model: StudioLibrary) {
                             targets.firstOrNull()?.let { AppIcon(it); Spacer(Modifier.width(12.dp)) }
                             Column(Modifier.weight(1f)) {
                                 StudioTitle(item.name)
-                                Caption(stringResource(R.string.studio_rules_count, item.rules.size))
+                                Caption(item.origin?.let {
+                                    stringResource(R.string.studio_rules_count_version,
+                                        item.rules.size, it.version)
+                                } ?: stringResource(R.string.studio_rules_count, item.rules.size))
                             }
                             Box {
                                 IconButton(onClick = { menu = item.id }) {
@@ -307,6 +315,22 @@ private fun LibraryPage(model: StudioLibrary) {
                         }
                         val otherTargets = targets.drop(1)
                         if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
+                        model.configUpdates[item.id]?.let { update ->
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(shape = RoundedCornerShape(50), color = colors.primaryContainer) {
+                                    Text(stringResource(R.string.studio_update_available, update.entry.version),
+                                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.onPrimaryContainer)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                FilledTonalButton(enabled = !model.busy,
+                                    onClick = { model.updateConfig(item) }) {
+                                    IconLabel(R.drawable.tb_download, stringResource(R.string.studio_update))
+                                }
+                            }
+                        }
                         ConfigActions(model, item,
                             inScope = model.scope?.containsAll(targets) == true,
                             synced = synced, syncError = syncError)
@@ -353,7 +377,8 @@ private fun LibraryPage(model: StudioLibrary) {
                     require(raw.toByteArray().size <= 512 * 1024) { context.getString(R.string.studio_json_too_large) }
                     val parsed = HookConfig.importDocument(JsonGuard.parseObject(raw))
                     model.edit(item)
-                    model.draft = parsed.copy(id = item.id, selected = item.selected)
+                    model.draft = parsed.copy(id = item.id, selected = item.selected,
+                        origin = item.origin)
                     jsonId = null
                 } catch (e: Exception) { error = e.localizedMessage ?: context.getString(R.string.studio_invalid_json) }
             }) { Text(stringResource(R.string.studio_review_edits)) } },
@@ -366,6 +391,16 @@ private fun SourceIcon(@androidx.annotation.DrawableRes icon: Int) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.size(44.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), contentDescription = null, tint = colors.onPrimaryContainer, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun EntryChip(text: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
+        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -426,15 +461,21 @@ private fun SourcesPage(model: StudioLibrary) {
                             ?: SourceIcon(R.drawable.tb_apps)
                         Column(Modifier.weight(1f)) {
                             StudioTitle(entry.name)
-                            Caption(entry.packages.joinToString("\n"))
-                        }
-                        Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
-                            Text(stringResource(R.string.studio_version, entry.version), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                            Caption(if (entry.author.isNotEmpty())
+                                stringResource(R.string.studio_version_by, entry.version, entry.author)
+                            else stringResource(R.string.studio_version, entry.version))
                         }
                     }
+                    if (entry.description.isNotEmpty()) Text(entry.description,
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (entry.testedAppVersion.isNotEmpty())
+                            EntryChip(stringResource(R.string.studio_tested_on, entry.testedAppVersion))
+                        entry.packages.forEach { EntryChip(it) }
+                    }
                     FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
-                        onClick = { model.openEntry(entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
+                        onClick = { model.openEntry(source, entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
                 }
             }
         }

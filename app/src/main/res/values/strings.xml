@@ -145,6 +145,11 @@
     <string name="studio_import_configuration">Import configuration</string>
     <string name="studio_remove_source_title">Remove source?</string>
     <string name="studio_version">v%1$s</string>
+    <string name="studio_version_by">v%1$s · by %2$s</string>
+    <string name="studio_tested_on">Tested on %1$s</string>
+    <string name="studio_rules_count_version">%1$d rules · v%2$s</string>
+    <string name="studio_update_available">Update available: v%1$s</string>
+    <string name="studio_update">Update</string>
     <string name="studio_configuration">Configuration</string>
     <string name="studio_name">Name</string>
     <string name="studio_packages_label">App packages · one per line</string>
