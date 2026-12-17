@@ -20,6 +20,7 @@ label:first-child{margin-top:0}
 .hint{color:var(--muted);font-size:13px;font-weight:400}
 input[type=text],textarea{width:100%;background:var(--surface2);border:1px solid var(--outline);border-radius:14px;color:var(--text);padding:13px 15px;font-size:15px;outline:none;transition:border-color .2s var(--ease)}
 input[type=text]:focus,textarea:focus{border-color:var(--primary)}
+#desc{min-height:96px;font-family:inherit;font-size:15px;line-height:1.5}
 textarea{min-height:190px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;resize:vertical}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media(max-width:560px){.grid{grid-template-columns:1fr}h1{font-size:28px}}
@@ -81,8 +82,9 @@ input[readonly]{border-style:dashed;color:var(--on-container)}
       </div>
     </div>
 
-    <label for="desc">What does it do? <span class="hint">(optional)</span></label>
-    <input type="text" id="desc" placeholder="Unlocks Pro features and removes ads" autocomplete="off">
+    <label for="desc">Description <span class="hint">(optional, shown in the catalog)</span></label>
+    <textarea id="desc" rows="4" maxlength="1000" placeholder="What it unlocks, plus any notes users need — e.g. clear the app data once, or add it to LSPosed Settings &gt; Disable inline hooks if it crashes on launch."></textarea>
+    <div class="hint" id="descCount">0 / 1000</div>
 
     <div class="status" id="status"></div>
     <p class="path" id="path" hidden>Will be added as <code id="pathcode"></code></p>
@@ -103,6 +105,8 @@ input[readonly]{border-style:dashed;color:var(--on-container)}
 <script>
 const $=id=>document.getElementById(id);
 const fields=['name','pkg','author','tested','desc','json'];
+const descCount=()=>{$('descCount').textContent=$('desc').value.length+' / 1000';};
+$('desc').addEventListener('input',descCount);
 const slug=s=>s.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 function validate(){
   const name=$('name').value.trim(),pkg=$('pkg').value.trim(),raw=$('json').value.trim();
@@ -135,7 +139,7 @@ function autofill(){
     $('pkg').value=(Array.isArray(doc.packages)&&doc.packages[0])||'';
     $('author').value=doc.author||'';
     $('tested').value=doc.testedAppVersion||'';
-    $('desc').value=doc.description||'';
+    $('desc').value=doc.description||'';descCount();
   }catch(e){/* invalid JSON: validate() reports it */}
   validate();
 }
@@ -157,7 +161,7 @@ function read(f){f.text().then(t=>{$('json').value=t;autofill();});}
   }
   if(params.get('author'))$('author').value=params.get('author');
   if(params.get('tested'))$('tested').value=params.get('tested');
-  if(params.get('description'))$('desc').value=params.get('description');
+  if(params.get('description')){$('desc').value=params.get('description');descCount();}
   if(config||params.get('author')||params.get('tested')||params.get('description'))validate();
 })();
 $('submit').addEventListener('click',()=>{
