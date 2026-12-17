@@ -100,7 +100,6 @@ internal class AppInitGate {
     private val pending = mutableListOf<() -> Unit>()
     private var open = false
 
-    val isOpen: Boolean get() = synchronized(lock) { open }
 
     /** Returns true when [work] was queued instead of run now. */
     fun submit(work: () -> Unit): Boolean {

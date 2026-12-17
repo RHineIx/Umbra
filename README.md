@@ -4,12 +4,10 @@ A lightweight Xposed module for tweaking Android apps. Uses DexKit to keep hooks
 
 ## Features
 
-- **Custom hooks** — Create, import and export configurations for apps in scope. Lookup modes: exact class & name (including inherited methods), DexKit text, class-scoped text, full signature, and AUTO (exact → class text → text → signature), with typed actions validated at install time, constructor targets, conditional rules, trace mode, an in-APK method browser, and a per-target method cache. Catalogs are optional and use a URL you supply. Restart a target app after changing its rules; updating Umbra itself hot-reloads into running targets where the framework supports it.
+- **Custom hooks** — Create, import and export configurations for apps in scope. Lookup modes include exact class & name, DexKit text and discovery rules, full signature, and AUTO fallbacks, with typed actions validated at install time, constructor targets, conditional rules, trace mode, an in-APK method browser, and a per-target method cache. The official Umbra Sources catalog is seeded by default; additional catalogs are optional. Restart a target app after changing its rules; updating Umbra itself hot-reloads into running targets where the framework supports it.
 - **Gboard** — Custom clipboard limits, retention and spacebar icons.
 - **Google Play** — Account switching for in-app purchases.
-- **Pydroid 3** — App tweaks.
-- **Grafika** — UI cleanup and tweaks.
-- **Showly** — App tweaks.
+- **Grafika** — Premium, Pairip handling, and UI cleanup.
 
 ## Requirements
 

@@ -148,6 +148,7 @@
     <string name="studio_version_by">v%1$s · by %2$s</string>
     <string name="studio_tested_on">Tested on %1$s</string>
     <string name="studio_rules_count_version">%1$d rules · v%2$s</string>
+    <string name="studio_rules_count_version_by">%1$d rules · v%2$s · by %3$s</string>
     <string name="studio_update_available">Update available: v%1$s</string>
     <string name="studio_update">Update</string>
     <string name="studio_configuration">Configuration</string>

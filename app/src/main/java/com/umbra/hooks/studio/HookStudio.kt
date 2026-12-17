@@ -38,13 +38,11 @@ import com.umbra.hooks.R
 import com.umbra.hooks.ui.UmbraSnackbarHost
 import com.umbra.hooks.ui.clearFocusOnBackground
 import com.umbra.hooks.ui.snackbarDuration
-import org.json.JSONObject
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 
@@ -290,13 +288,18 @@ private fun LibraryPage(model: StudioLibrary) {
                 items(items, key = { it.id }) { item ->
                     val targets = remember(item) { item.targets() }
                     StudioCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            targets.firstOrNull()?.let { AppIcon(it); Spacer(Modifier.width(12.dp)) }
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            targets.firstOrNull()?.let { AppIcon(it) }
+                                ?: SourceIcon(R.drawable.tb_apps)
                             Column(Modifier.weight(1f)) {
                                 StudioTitle(item.name)
-                                Caption(item.origin?.let {
-                                    stringResource(R.string.studio_rules_count_version,
-                                        item.rules.size, it.version)
+                                Caption(item.origin?.let { origin ->
+                                    if (origin.author.isNotEmpty()) stringResource(
+                                        R.string.studio_rules_count_version_by,
+                                        item.rules.size, origin.version, origin.author)
+                                    else stringResource(R.string.studio_rules_count_version,
+                                        item.rules.size, origin.version)
                                 } ?: stringResource(R.string.studio_rules_count, item.rules.size))
                             }
                             Box {
@@ -315,8 +318,14 @@ private fun LibraryPage(model: StudioLibrary) {
                                 }
                             }
                         }
-                        val otherTargets = targets.drop(1)
-                        if (otherTargets.isNotEmpty()) Caption(otherTargets.joinToString("\n"))
+                        if (targets.isNotEmpty() || item.origin?.testedAppVersion?.isNotEmpty() == true)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                item.origin?.testedAppVersion?.takeIf(String::isNotEmpty)?.let {
+                                    EntryChip(stringResource(R.string.studio_tested_on, it))
+                                }
+                                targets.forEach { EntryChip(it) }
+                            }
                         model.configUpdates[item.id]?.let { update ->
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

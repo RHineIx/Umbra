@@ -34,7 +34,6 @@ internal object DiscoveryRules {
     const val MAX_TOTAL_LIMIT = 256
     const val MAX_TARGETS_LIMIT = 64
     private const val MAX_CLASS_METHODS = 4096
-    private const val MAX_CANDIDATES = 8192
 
     // Dex access flags (identical values in reflection modifiers).
     private const val FLAG_ABSTRACT = 0x0400

@@ -446,9 +446,17 @@ internal data class ConfigOrigin(
     val entryUrl: String,
     val entryName: String,
     val version: String,
+    // Catalog display metadata captured at import/update time; blank
+    // when the catalog omitted it or the config predates this field.
+    val author: String = "",
+    val testedAppVersion: String = "",
 ) {
     fun json() = JSONObject().put("catalogUrl", catalogUrl).put("entryUrl", entryUrl)
         .put("entryName", entryName).put("version", version)
+        .also { json ->
+            if (author.isNotEmpty()) json.put("author", author)
+            if (testedAppVersion.isNotEmpty()) json.put("testedAppVersion", testedAppVersion)
+        }
 
     companion object {
         /** Lenient reader for our own library file: a damaged origin
@@ -457,7 +465,9 @@ internal data class ConfigOrigin(
             if (j == null) return null
             fun text(key: String) = (j.opt(key) as? String)?.trim().orEmpty()
             val origin = ConfigOrigin(text("catalogUrl"), text("entryUrl"),
-                text("entryName"), text("version"))
+                text("entryName"), text("version"),
+                author = text("author").take(100),
+                testedAppVersion = text("testedAppVersion").take(100))
             val valid = origin.catalogUrl.startsWith("https://") &&
                 origin.entryUrl.startsWith("https://") &&
                 origin.entryName.isNotEmpty() && origin.version.isNotEmpty() &&

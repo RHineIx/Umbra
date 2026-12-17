@@ -1,6 +1,6 @@
 # Google Play account switcher
 
-Enable the Google Play Store scope for Umbra in an API 102-compatible manager, force-stop Google Play once, open it, then open Umbra. The original single-column layout is retained. Gboard and Google Play are separate expandable cards, initially collapsed. Pydroid 3, Grafika and Showly are grouped inside the initially collapsed Other Hooks card. Neither Google Play nor Gboard has an app logo; Gboard's functional action icons and settings remain.
+Enable the Google Play Store scope for Umbra in an API 102-compatible manager, force-stop Google Play once, open it, then open Umbra. The original single-column layout is retained. Gboard and Google Play are separate expandable cards, initially collapsed. Grafika is grouped inside the initially collapsed Other Hooks card; Showly and Pydroid 3 are catalog configurations under Custom hooks. Neither Google Play nor Gboard has an app logo; Gboard's functional action icons and settings remain.
 
 The feature is off by default. Enable it, choose an available Google account, and verify the account in the next purchase confirmation. Reset removes the preference and turns off the override. No purchases are initiated by Umbra. Existing checkout sessions may need to be closed before changing accounts.
 

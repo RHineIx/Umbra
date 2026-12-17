@@ -20,10 +20,10 @@ android {
         targetSdk = 37
         versionCode = project.findProperty("APP_VERSION_CODE")?.toString()?.toInt()
             ?: System.getenv("APP_VERSION_CODE")?.toInt()
-            ?: 34203
+            ?: 70000
         versionName = project.findProperty("APP_VERSION_NAME")?.toString()
             ?: System.getenv("APP_VERSION_NAME")
-            ?: "3.14.2"
+            ?: "4.0.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -92,19 +92,16 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.animation)
-    compileOnly(libs.androidx.compose.ui.tooling.preview) // @Preview only; not needed at runtime
-    debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidsvg)
 
-    // Lifecycle, ViewModel, and Activity KTX for Clean Architecture
+    // ViewModel scope for the studio and main screens
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
 
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250517")
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

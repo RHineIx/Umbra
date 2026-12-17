@@ -61,7 +61,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.umbra.hooks.R
 import com.umbra.hooks.utils.SpacebarIcon
@@ -572,10 +571,4 @@ internal fun ClipboardSettingsSheet(initialLimit: Int, initialDays: Int, onDismi
         }
         GboardRestartNote()
     }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun InactivePreview() {
-    UmbraTheme { UmbraScreen(MainViewModel.UiState(), "3.7.1", {}, {}, {}, { 10 to 3 }, { _, _ -> true }) }
 }

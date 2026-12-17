@@ -100,11 +100,25 @@ class CatalogUpdatesTest {
 
     @Test fun originRoundTripsAndDamagedOriginDrops() {
         val origin = ConfigOrigin("https://example.com/catalog.json",
-            "https://example.com/configs/showly-pro.json", "Showly Pro", "1.0")
+            "https://example.com/configs/showly-pro.json", "Showly Pro", "1.0",
+            author = "RHineIx", testedAppVersion = "3.73.0")
         assertEquals(origin, ConfigOrigin.from(origin.json()))
         assertNull(ConfigOrigin.from(null))
         assertNull(ConfigOrigin.from(JSONObject("""{"catalogUrl":"http://x"}""")))
         assertNull(ConfigOrigin.from(JSONObject("""{"catalogUrl":1}""")))
+    }
+
+    @Test fun enrichesLegacyOriginFromSameCatalogVersionOnly() {
+        val legacy = tracked("1.0")
+        val same = enrichConfigOrigins(listOf(legacy), listOf(catalog(entry("1.0",
+            ""","author":"RHineIx","testedAppVersion":"3.73.0" """)))).single()
+        assertEquals("RHineIx", same.origin?.author)
+        assertEquals("3.73.0", same.origin?.testedAppVersion)
+
+        val newer = enrichConfigOrigins(listOf(legacy), listOf(catalog(entry("1.1",
+            ""","author":"Someone Else","testedAppVersion":"4.0" """)))).single()
+        assertEquals("", newer.origin?.author)
+        assertEquals("", newer.origin?.testedAppVersion)
     }
 
     @Test fun originStaysOutOfExportedDocument() {

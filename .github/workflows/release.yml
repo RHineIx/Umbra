@@ -61,7 +61,7 @@ jobs:
             echo "Minor and patch must stay below 100 for the versionCode formula" >&2
             exit 1
           }
-          VERSION_CODE=$((30000 + 1000 * 10#$MAJOR + 100 * 10#$MINOR + 10#$PATCH))
+          VERSION_CODE=$((30000 + 10000 * 10#$MAJOR + 100 * 10#$MINOR + 10#$PATCH))
           (( VERSION_CODE <= 2100000000 )) || {
             echo "Calculated versionCode exceeds Android's supported range" >&2
             exit 1

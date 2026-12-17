@@ -69,29 +69,55 @@ internal fun compareConfigVersions(a: String, b: String): Int {
 private fun normalizeCatalogUrl(url: String) = url.trim().trimEnd('/').lowercase()
 
 /**
- * Which tracked library configurations have a newer version in [catalogs],
- * keyed by config id. A config matches its catalog entry by download URL,
+ * A tracked configuration matches its catalog entry by download URL,
  * falling back to entry name + target packages if the catalog moved the
- * file. Configs without an origin (manual imports) are never checked.
+ * file. Configs without an origin (manual imports) never match.
  */
+private fun catalogEntryFor(config: HookConfig, catalogs: List<Catalog>): Pair<Catalog, CatalogEntry>? {
+    val origin = config.origin ?: return null
+    val catalog = catalogs.firstOrNull {
+        normalizeCatalogUrl(it.url) == normalizeCatalogUrl(origin.catalogUrl)
+    } ?: return null
+    val entry = catalog.entries.firstOrNull { it.url == origin.entryUrl }
+        ?: catalog.entries.firstOrNull {
+            it.name == origin.entryName && it.packages.toSet() == config.targets().toSet()
+        } ?: return null
+    return catalog to entry
+}
+
+/** Which tracked configurations have a newer version in [catalogs], by config id. */
 internal fun findConfigUpdates(
     configs: List<HookConfig>, catalogs: List<Catalog>,
 ): Map<String, ConfigUpdate> {
     val updates = mutableMapOf<String, ConfigUpdate>()
     for (config in configs) {
-        val origin = config.origin ?: continue
-        val catalog = catalogs.firstOrNull {
-            normalizeCatalogUrl(it.url) == normalizeCatalogUrl(origin.catalogUrl)
-        } ?: continue
-        val entry = catalog.entries.firstOrNull { it.url == origin.entryUrl }
-            ?: catalog.entries.firstOrNull {
-                it.name == origin.entryName && it.packages.toSet() == config.targets().toSet()
-            } ?: continue
-        if (compareConfigVersions(entry.version, origin.version) > 0)
+        val (catalog, entry) = catalogEntryFor(config, catalogs) ?: continue
+        if (compareConfigVersions(entry.version, config.origin!!.version) > 0)
             updates[config.id] = ConfigUpdate(catalog.url, entry)
     }
     return updates
 }
+
+/**
+ * Backfills display metadata into origins saved before author/tested
+ * version were tracked. Only a same-version catalog entry may enrich
+ * an origin: a newer entry's metadata belongs to the update, not to
+ * the installed configuration.
+ */
+internal fun enrichConfigOrigins(
+    configs: List<HookConfig>, catalogs: List<Catalog>,
+): List<HookConfig> = configs.map { config ->
+    val origin = config.origin ?: return@map config
+    val entry = catalogEntryFor(config, catalogs)?.second ?: return@map config
+    if (compareConfigVersions(entry.version, origin.version) != 0) config
+    else config.copy(origin = origin.copy(
+        author = entry.author.ifEmpty { origin.author },
+        testedAppVersion = entry.testedAppVersion.ifEmpty { origin.testedAppVersion }))
+}
+
+internal fun configOrigin(catalogUrl: String, entry: CatalogEntry) = ConfigOrigin(
+    catalogUrl, entry.url, entry.name, entry.version,
+    author = entry.author, testedAppVersion = entry.testedAppVersion)
 internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
     val matches: List<String>, val selected: List<String>)
 internal data class BrowseEntry(val owner: String, val name: String, val descriptor: String,
@@ -448,7 +474,11 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 // and its persist reads this state, so nothing is lost.
                 val changed = merged != catalogs
                 catalogs = merged
-                if (!busy && changed) runCatching { persist(configs, merged) }
+                if (!busy) {
+                    val enriched = enrichConfigOrigins(configs, merged)
+                    if (changed || enriched != configs)
+                        runCatching { persist(enriched, merged) }
+                }
             } finally {
                 checkingUpdates = false
             }
@@ -462,8 +492,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
             ?: throw IllegalStateException("No update is available for this configuration.")
         val fetched = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(update.entry.url)) }
         val updated = fetched.copy(id = item.id, selected = item.selected,
-            origin = ConfigOrigin(update.catalogUrl, update.entry.url,
-                update.entry.name, update.entry.version))
+            origin = configOrigin(update.catalogUrl, update.entry))
         if (updated.selected) approve(updated.targets(), item.id)
         storeConfig(updated, updated.selected)
         configUpdates = configUpdates - item.id
@@ -608,7 +637,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         val item = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }
         // Remember where it came from so later catalog versions surface
         // as updates on its Library card once it is saved.
-        edit(item.copy(origin = ConfigOrigin(source.url, entry.url, entry.name, entry.version)))
+        edit(item.copy(origin = configOrigin(source.url, entry)))
     }
 
     fun readPackages() = work {

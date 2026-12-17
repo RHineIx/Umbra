@@ -157,12 +157,12 @@ internal fun AppIcon(packageName: String) {
             }.getOrNull()
         }
     }
-    if (bitmap != null) Image(bitmap!!, contentDescription = null, modifier = Modifier.size(40.dp))
+    if (bitmap != null) Image(bitmap!!, contentDescription = null, modifier = Modifier.size(44.dp))
     else {
         // Target app is not installed (or has no icon): show a custom
         // Android mark instead of leaving a blank gap in the card.
         val colors = MaterialTheme.colorScheme
-        Box(Modifier.size(40.dp).background(colors.surfaceContainerHighest, RoundedCornerShape(12.dp)),
+        Box(Modifier.size(44.dp).background(colors.surfaceContainerHighest, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.tb_brand_android), contentDescription = null,
                 tint = colors.onSurfaceVariant, modifier = Modifier.size(24.dp))

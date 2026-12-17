@@ -26,7 +26,6 @@ internal object PremiumHookRules {
     const val MAX_BOOLEAN_METHODS_PER_CLASS = 64
     const val MAX_BOOLEAN_METHODS_TOTAL = 128
     const val MAX_PAIRIP_METHODS = 32
-    const val MAX_PREMIUM_CLASSES = 4
     private const val MAX_CLASS_METHODS = 4096
     private const val MAX_ENCODED_LENGTH = 8192
 
