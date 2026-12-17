@@ -35,7 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.umbra.hooks.R
+import com.umbra.hooks.ui.UmbraSnackbarHost
 import com.umbra.hooks.ui.clearFocusOnBackground
+import com.umbra.hooks.ui.snackbarDuration
 import org.json.JSONObject
 import android.content.Intent
 import android.net.Uri
@@ -123,11 +125,11 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
     LaunchedEffect(model.message) {
         val msg = model.message ?: return@LaunchedEffect
         snack.currentSnackbarData?.dismiss()
-        snack.showSnackbar(msg)
+        snack.showSnackbar(msg, duration = snackbarDuration(msg))
         model.message = null
     }
     Scaffold(modifier = Modifier.fillMaxSize().clearFocusOnBackground().imePadding(), contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snack) },
+        snackbarHost = { UmbraSnackbarHost(snack) },
         topBar = {
             Column {
                 TopAppBar(

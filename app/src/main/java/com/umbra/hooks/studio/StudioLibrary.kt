@@ -145,14 +145,24 @@ private fun InputStream.readDocument(limit: Int = documentLimit): String {
     return out.toString("UTF-8")
 }
 
-private fun fetch(url: String): JSONObject {
-    val address = URL(url)
+/** Unique-per-request URL so CDN caches (raw.githubusercontent serves
+ *  catalog.json stale for minutes) cannot delay new catalog entries. */
+internal fun cacheBustedUrl(url: String, now: Long): String =
+    url + (if ('?' in url) "&" else "?") + "_=" + now
+
+private fun fetch(url: String, fresh: Boolean = false): JSONObject {
+    val address = URL(if (fresh) cacheBustedUrl(url, System.currentTimeMillis()) else url)
     require(address.protocol == "https" && address.host.isNotBlank() && address.userInfo == null) { "Enter an HTTPS catalog URL." }
     val connection = address.openConnection() as HttpsURLConnection
     return try {
         connection.connectTimeout = 6000
         connection.readTimeout = 10000
         connection.instanceFollowRedirects = false
+        if (fresh) {
+            connection.useCaches = false
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            connection.setRequestProperty("Pragma", "no-cache")
+        }
         require(connection.responseCode == 200) { "The server returned HTTP ${connection.responseCode}." }
         connection.inputStream.use { JsonGuard.parseObject(it.readDocument()) }
     } finally { connection.disconnect() }
@@ -399,30 +409,17 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 .put("configs", JSONArray()))
             persist(configs, listOf(placeholder))
         }
-        if (catalogs.any { DefaultCatalog.isDefault(it.url) && it.entries.isEmpty() }) {
-            refreshDefaultSource()
-        }
-    }
-
-    /** Best-effort background fill of the built-in source; never blocks the UI. */
-    private fun refreshDefaultSource() {
-        viewModelScope.launch {
-            val fresh = runCatching {
-                withContext(Dispatchers.IO) { Catalog.read(DefaultCatalog.URL, fetch(DefaultCatalog.URL)) }
-            }.getOrNull() ?: return@launch
-            // The user may have removed it, or another operation may be
-            // writing the library, while the fetch was in flight.
-            if (busy || catalogs.none { DefaultCatalog.isDefault(it.url) }) return@launch
-            runCatching {
-                persist(configs, catalogs.map { if (DefaultCatalog.isDefault(it.url)) fresh else it })
-            }
-        }
+        // Opening the app refreshes every added catalog silently, so
+        // Sources is current by the time the user looks at it; opening
+        // Custom hooks checks again. Never periodic, never notified.
+        checkConfigUpdates()
     }
 
     /**
      * Refreshes every added catalog and flags tracked configurations
-     * whose catalog version moved ahead. Runs when the Custom hooks
-     * screen opens — never periodically, never with notifications —
+     * whose catalog version moved ahead. Runs when the app opens and
+     * again when the Custom hooks screen opens — never periodically,
+     * never with notifications —
      * and stays silent: offline or broken catalogs keep their last
      * known entries and simply produce no badges.
      */
@@ -435,7 +432,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                 val fresh = coroutineScope {
                     sourcesAtStart.map { source ->
                         async(Dispatchers.IO) {
-                            runCatching { Catalog.read(source.url, fetch(source.url)) }.getOrNull()
+                            runCatching { Catalog.read(source.url, fetch(source.url, fresh = true)) }.getOrNull()
                         }
                     }.awaitAll()
                 }
@@ -445,10 +442,13 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
                     fresh.firstOrNull { it?.url == current.url } ?: current
                 }
                 configUpdates = findConfigUpdates(configs, merged)
-                // Persisting the refreshed catalogs must not race a user
-                // operation writing the library; the badges above are
-                // already correct for this visit either way.
-                if (!busy && merged != catalogs) runCatching { persist(configs, merged) }
+                // Show the refreshed entries immediately even while a
+                // user operation (or the initial load) is in flight;
+                // persisting must not race that operation's own write,
+                // and its persist reads this state, so nothing is lost.
+                val changed = merged != catalogs
+                catalogs = merged
+                if (!busy && changed) runCatching { persist(configs, merged) }
             } finally {
                 checkingUpdates = false
             }
@@ -591,7 +591,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun source(url: String) = work {
-        val source = withContext(Dispatchers.IO) { Catalog.read(url, fetch(url)) }
+        val source = withContext(Dispatchers.IO) { Catalog.read(url, fetch(url, fresh = true)) }
         if (DefaultCatalog.isDefault(url)) defaultSourceDismissed = false
         persist(configs, catalogs.filterNot {
             it.url.trim().trimEnd('/').equals(url.trim().trimEnd('/'), ignoreCase = true)

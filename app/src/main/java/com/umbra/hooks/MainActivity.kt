@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +18,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
@@ -32,6 +35,8 @@ import com.umbra.hooks.ui.MainViewModel
 import com.umbra.hooks.ui.ScopePackages
 import com.umbra.hooks.ui.ScopeStatus
 import com.umbra.hooks.ui.UmbraScreen
+import com.umbra.hooks.ui.UmbraSnackbarHost
+import com.umbra.hooks.ui.snackbarDuration
 import com.umbra.hooks.ui.UmbraTheme
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
@@ -44,6 +49,9 @@ import java.lang.ref.WeakReference
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val studio: StudioLibrary by viewModels()
+    // Transient messages render as the Umbra snackbar (swipe/tap to
+    // dismiss) instead of platform toasts.
+    private var message by mutableStateOf<String?>(null)
     private var installedVersion = "Unknown"
 
     companion object {
@@ -79,9 +87,17 @@ class MainActivity : ComponentActivity() {
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
             UmbraTheme {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
+                val snack = remember { SnackbarHostState() }
+                LaunchedEffect(message) {
+                    val msg = message ?: return@LaunchedEffect
+                    snack.currentSnackbarData?.dismiss()
+                    snack.showSnackbar(msg, duration = snackbarDuration(msg))
+                    message = null
+                }
                 Box(Modifier.fillMaxSize()) {
                     UmbraScreen(
                         onStudioClick = { showStudio = true },
+                        onMessage = { message = it },
                         state = state,
                         version = installedVersion,
                         onUpdateClick = { update ->
@@ -130,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         HookStudio(studio) { showStudio = false }
                     }
+                    UmbraSnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
                 }
             }
         }
@@ -190,5 +207,5 @@ class MainActivity : ComponentActivity() {
         return saved
     }
 
-    private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun toast(message: Int) { this.message = getString(message) }
 }

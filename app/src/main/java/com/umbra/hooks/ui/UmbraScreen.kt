@@ -81,6 +81,7 @@ fun UmbraScreen(
     saveSpacebarSettings: (SpacebarSettings) -> Boolean = { false },
     onUpdateClick: (AppUpdate) -> Unit = {},
     onStudioClick: () -> Unit = {},
+    onMessage: (String) -> Unit = {},
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var lastAutoExpandedTag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -211,7 +212,7 @@ fun UmbraScreen(
                 onToggle = { playExpanded = !playExpanded },
                 tag = "google_play",
             ) {
-                GooglePlaySettingsContent(playScope)
+                GooglePlaySettingsContent(playScope, onMessage)
             }
             Spacer(Modifier.height(16.dp))
             ExpandableHookCard(

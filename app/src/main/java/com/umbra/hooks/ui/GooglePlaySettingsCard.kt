@@ -1,7 +1,6 @@
 package com.umbra.hooks.ui
 
 import android.content.SharedPreferences
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.graphics.Color
@@ -21,7 +20,7 @@ import com.umbra.hooks.R
 import com.umbra.hooks.billing.BillingAccountProvider as Billing
 
 @Composable
-internal fun GooglePlaySettingsContent(scope: ScopeStatus) {
+internal fun GooglePlaySettingsContent(scope: ScopeStatus, onMessage: (String) -> Unit = {}) {
     val serviceActive = scope == ScopeStatus.SCOPED
     val context = LocalContext.current
     val prefs = remember(context) { Billing.prefs(context) }
@@ -100,7 +99,7 @@ internal fun GooglePlaySettingsContent(scope: ScopeStatus) {
                 Button(onClick = {
                     val intent = context.packageManager.getLaunchIntentForPackage(Billing.STORE)
                     if (intent == null || runCatching { context.startActivity(intent) }.isFailure) {
-                        Toast.makeText(context, R.string.billing_store_unavailable, Toast.LENGTH_SHORT).show()
+                        onMessage(context.getString(R.string.billing_store_unavailable))
                     }
                 }, enabled = serviceActive, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.billing_open_store)) }
             }
