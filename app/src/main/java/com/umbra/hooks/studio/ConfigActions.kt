@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * Synced means LSPosed actually holds the desired snapshot: [applied] is
@@ -119,8 +120,11 @@ internal fun ScopePicker(model: StudioLibrary, close: () -> Unit) {
                     val granted = model.scope?.contains(pkg) == true
                     val pending = model.awaiting == pkg
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(pkg)
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(label, style = MaterialTheme.typography.titleSmall)
+                            Text(label, style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Caption(pkg)
                             if (pkg in BUILT_IN_SCOPE) Caption(stringResource(R.string.studio_builtin_target_note))
                         }
