@@ -133,16 +133,12 @@
     <string name="studio_json_too_large">JSON is too large.</string>
     <string name="studio_invalid_json">Invalid JSON</string>
     <string name="studio_review_edits">Review edits</string>
-    <string name="studio_add_source">Add a source</string>
-    <string name="studio_add_source_body">Load a catalog of ready-made configurations.</string>
     <string name="studio_catalog_url">HTTPS catalog URL</string>
-    <string name="studio_load_catalog">Load catalog</string>
-    <string name="studio_catalog_note">Catalogs are fetched on request. Importing opens a draft for review, nothing is enabled automatically.</string>
     <string name="studio_no_sources">No sources yet</string>
     <string name="studio_no_sources_body">Add a catalog URL above to browse configurations you can import.</string>
-    <string name="studio_hide_entries">Hide entries</string>
-    <string name="studio_entries">Entries</string>
     <string name="studio_import_configuration">Import configuration</string>
+    <string name="studio_search_configurations">Search configurations</string>
+    <string name="studio_no_matching_configurations">No configurations match your search.</string>
     <string name="studio_templates">Templates</string>
     <string name="studio_configurations">Configurations</string>
     <string name="studio_template">Template</string>
@@ -264,7 +260,7 @@
     <string name="studio_status_off_in_scope">Off · in scope</string>
     <string name="studio_status_off_needs_scope">Off · scope approval required</string>
     <string name="studio_disable">Disable</string>
-    <string name="studio_request_scope_and_enable">Request scope &amp; enable</string>
+    <string name="studio_request_scope">Request scope</string>
     <string name="studio_enable">Enable</string>
     <string name="studio_edit_rules">Edit rules</string>
     <string name="studio_find_installed_app">Find installed app</string>

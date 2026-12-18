@@ -55,9 +55,10 @@ internal fun IconLabel(@androidx.annotation.DrawableRes icon: Int, label: String
 }
 
 @Composable
-internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun StudioCard(modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().animateContentSize(tween(220)), shape = RoundedCornerShape(20.dp),
+    Surface(modifier.fillMaxWidth().animateContentSize(tween(220)), shape = RoundedCornerShape(20.dp),
         color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
@@ -195,30 +196,35 @@ internal fun HookStudio(model: StudioLibrary, close: () -> Unit) {
 }
 
 
+/**
+ * Tab design 12: labels on a dark rounded track, the active one in
+ * primary with a short sliding underline bar beneath it.
+ */
 @Composable
-private fun CapsuleTabs(tabs: List<Pair<String, String>>, selected: String, select: (String) -> Unit) {
+private fun TrackTabs(tabs: List<Pair<String, String>>, selected: String, select: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val index = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val slide by animateFloatAsState(index.toFloat(), tween(340, easing = FastOutSlowInEasing), label = "Tab capsule")
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        shape = RoundedCornerShape(50), color = colors.surfaceContainerLow,
-        border = BorderStroke(1.dp, colors.outlineVariant)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
-            val capsuleWidth = maxWidth / tabs.size
-            Box(Modifier.width(capsuleWidth).height(42.dp)
-                .offset { IntOffset((capsuleWidth * slide).roundToPx(), 0) }
-                .background(colors.primaryContainer, RoundedCornerShape(50)))
+    val slide by animateFloatAsState(index.toFloat(), tween(300, easing = FastOutSlowInEasing),
+        label = "Tab underline")
+    Surface(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        shape = RoundedCornerShape(12.dp), color = colors.surfaceContainer) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+            val tabWidth = maxWidth / tabs.size
+            Box(Modifier.width(tabWidth * 0.56f).height(3.dp)
+                .align(Alignment.BottomStart)
+                .offset { IntOffset((tabWidth * (slide + 0.22f)).roundToPx(), (-6).dp.roundToPx()) }
+                .background(colors.primary, RoundedCornerShape(3.dp)))
             Row(Modifier.fillMaxWidth()) {
                 tabs.forEach { (key, label) ->
                     val active = key == selected
                     val tint by animateColorAsState(
-                        if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        tween(260), label = "Tab label")
-                    Box(Modifier.weight(1f).height(42.dp)
+                        if (active) colors.primary else colors.onSurfaceVariant,
+                        tween(200), label = "Tab label")
+                    Box(Modifier.weight(1f).height(48.dp)
                         .clickable(remember { MutableInteractionSource() }, indication = null) { select(key) },
                         contentAlignment = Alignment.Center) {
                         Text(label, color = tint, style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                            fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -249,9 +255,9 @@ private fun submitToCatalog(context: android.content.Context, item: HookConfig, 
 private fun LibraryPage(model: StudioLibrary) {
     var tab by rememberSaveable { mutableStateOf("Library") }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var menu by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by rememberSaveable { mutableStateOf<String?>(null) }
     var jsonId by rememberSaveable { mutableStateOf<String?>(null) }
-    var menu by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.importFile(uri) }
@@ -261,9 +267,10 @@ private fun LibraryPage(model: StudioLibrary) {
         exporting = null
     }
     Column(Modifier.fillMaxSize()) {
-        CapsuleTabs(listOf("Library" to stringResource(R.string.studio_tab_library),
+        TrackTabs(listOf("Library" to stringResource(R.string.studio_tab_library),
             "Sources" to stringResource(R.string.studio_tab_sources)), tab) { tab = it }
-        Crossfade(targetState = tab, animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
+        Crossfade(targetState = tab, modifier = Modifier.weight(1f),
+            animationSpec = tween(200), label = "Hook library tabs") { currentTab ->
         if (currentTab == "Sources") SourcesPage(model)
         else {
             val items = model.configs
@@ -272,7 +279,8 @@ private fun LibraryPage(model: StudioLibrary) {
             val desired = remember(items) { runCatching { RuntimeSnapshot.encode(items) } }
             val synced = isSnapshotSynced(model.applied, desired.getOrNull())
             val syncError = desired.exceptionOrNull()?.message
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !model.busy, modifier = Modifier.weight(1f),
@@ -347,20 +355,8 @@ private fun LibraryPage(model: StudioLibrary) {
                         }
                         ConfigActions(model, item,
                             inScope = model.scope?.containsAll(targets) == true,
-                            synced = synced, syncError = syncError)
-                        targets.firstOrNull()?.let { packageName ->
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = {
-                                    context.packageManager.getLaunchIntentForPackage(packageName)
-                                        ?.let(context::startActivity)
-                                        ?: run { model.message = context.getString(R.string.studio_no_launch_activity) }
-                                }) { Text(stringResource(R.string.studio_open_app)) }
-                                TextButton(onClick = {
-                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", packageName, null)))
-                                }) { Text(stringResource(R.string.studio_force_stop)) }
-                            }
-                        }
+                            synced = synced, syncError = syncError,
+                            targetPackage = targets.firstOrNull())
                     }
                 }
             }
@@ -418,97 +414,174 @@ private fun EntryChip(text: String) {
     }
 }
 
+/**
+ * Sources design 1: one-line add-source row and search on top, then a
+ * collapsible card per source (tap to expand its templates, then its
+ * configurations). Refresh and remove are icon buttons on the source
+ * card itself. Searching filters entries across sources and expands every
+ * source that still has a match.
+ */
 @Composable
 private fun SourcesPage(model: StudioLibrary) {
     var address by rememberSaveable { mutableStateOf("") }
-    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // Null until the user toggles a source: the first source starts open.
+    var expanded by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var remove by rememberSaveable { mutableStateOf<String?>(null) }
     var applying by remember { mutableStateOf<Pair<Catalog, CatalogEntry>?>(null) }
     val colors = MaterialTheme.colorScheme
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { StudioCard {
-            StudioTitle(stringResource(R.string.studio_add_source))
-            Caption(stringResource(R.string.studio_add_source_body))
-            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true,
-                shape = RoundedCornerShape(14.dp), label = { Text(stringResource(R.string.studio_catalog_url)) },
-                leadingIcon = { Icon(painterResource(R.drawable.tb_link), contentDescription = null, modifier = Modifier.size(20.dp)) })
-            Button(enabled = address.isNotBlank() && !model.busy, modifier = Modifier.fillMaxWidth(),
-                onClick = { model.source(address.trim()) }) { IconLabel(R.drawable.tb_download, stringResource(R.string.studio_load_catalog)) }
-            Caption(stringResource(R.string.studio_catalog_note))
-        } }
+    val searching = query.isNotBlank()
+    fun matches(entry: CatalogEntry) = !searching ||
+        entry.name.contains(query, true) || entry.description.contains(query, true) ||
+        entry.author.contains(query, true) ||
+        entry.packages.any { it.contains(query, true) }
+    val visible = model.catalogs.map { source ->
+        source to source.entries.filter(::matches)
+    }.filter { (_, entries) -> !searching || entries.isNotEmpty() }
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(address, { address = it }, Modifier.weight(1f), singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text(stringResource(R.string.studio_catalog_url)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.tb_link), contentDescription = null,
+                        tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp)) })
+                Button(enabled = address.isNotBlank() && !model.busy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(56.dp),
+                    onClick = { model.source(address.trim()); address = "" }) {
+                    IconLabel(R.drawable.tb_plus, stringResource(R.string.studio_add))
+                }
+            }
+        }
+        if (model.catalogs.isNotEmpty()) item {
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                placeholder = { Text(stringResource(R.string.studio_search_configurations)) },
+                leadingIcon = { Icon(painterResource(R.drawable.tb_search), contentDescription = null,
+                    tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp)) })
+        }
         if (model.catalogs.isEmpty()) item { StudioCard {
             StudioTitle(stringResource(R.string.studio_no_sources))
             Caption(stringResource(R.string.studio_no_sources_body))
         } }
-        model.catalogs.forEach { source ->
-            item(key = source.url) { StudioCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        StudioTitle(source.name)
-                        Text(source.url.removePrefix("https://"), style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Surface(shape = RoundedCornerShape(50), color = colors.secondaryContainer) {
-                        Text("${source.entries.size}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium, color = colors.onSecondaryContainer)
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilledTonalButton(onClick = { expanded = if (expanded == source.url) null else source.url }) {
-                        Text(stringResource(if (expanded == source.url) R.string.studio_hide_entries else R.string.studio_entries))
-                        Spacer(Modifier.width(6.dp))
+        if (searching && visible.isEmpty()) item {
+            Caption(stringResource(R.string.studio_no_matching_configurations))
+        }
+        visible.forEach { (source, entries) ->
+            val open = searching || source.url in (expanded
+                ?: listOfNotNull(model.catalogs.firstOrNull()?.url))
+            item(key = source.url) {
+                val chevron by animateFloatAsState(if (open) 180f else 0f,
+                    tween(260, easing = FastOutSlowInEasing), label = "Source chevron")
+                Surface(Modifier.animateItem(fadeInSpec = tween(220),
+                        placementSpec = tween(280, easing = FastOutSlowInEasing),
+                        fadeOutSpec = tween(160))
+                    .fillMaxWidth().clickable {
+                        val current = expanded
+                            ?: listOfNotNull(model.catalogs.firstOrNull()?.url)
+                        expanded = if (source.url in current) current - source.url
+                            else current + source.url
+                    }, shape = RoundedCornerShape(18.dp), color = colors.surfaceContainerLow,
+                    border = BorderStroke(1.dp, colors.outlineVariant)) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            StudioTitle(source.name)
+                            Text(source.url.removePrefix("https://"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainerHighest) {
+                            Text("${source.entries.size}",
+                                Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurface, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(enabled = !model.busy, modifier = Modifier.size(40.dp),
+                            onClick = { model.source(source.url) }) {
+                            Icon(painterResource(R.drawable.tb_refresh),
+                                stringResource(R.string.action_refresh),
+                                tint = colors.primary, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(enabled = !model.busy, modifier = Modifier.size(40.dp),
+                            onClick = { remove = source.url }) {
+                            Icon(painterResource(R.drawable.tb_trash),
+                                stringResource(R.string.action_remove),
+                                tint = colors.error, modifier = Modifier.size(20.dp))
+                        }
                         Icon(painterResource(R.drawable.tb_chevron_down), contentDescription = null,
-                            modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = if (expanded == source.url) 180f else 0f))
-                    }
-                    TextButton(enabled = !model.busy, onClick = { model.source(source.url) }) {
-                        IconLabel(R.drawable.tb_refresh, stringResource(R.string.action_refresh))
-                    }
-                    TextButton(enabled = !model.busy, onClick = { remove = source.url },
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
-                        IconLabel(R.drawable.tb_trash, stringResource(R.string.action_remove))
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                                .graphicsLayer(rotationZ = chevron))
                     }
                 }
-            } }
-            if (expanded == source.url) {
-                val templates = source.entries.filter { it.template }
-                val configurations = source.entries.filterNot { it.template }
+            }
+            if (open) {
+                val templates = entries.filter { it.template }
+                val configurations = entries.filterNot { it.template }
                 if (templates.isNotEmpty()) {
                     item(key = source.url + "#templates") {
-                        StudioTitle(stringResource(R.string.studio_templates))
+                        SectionTitle(stringResource(R.string.studio_templates), templates.size,
+                            Modifier.animateItem(fadeInSpec = tween(220),
+                                placementSpec = tween(280, easing = FastOutSlowInEasing),
+                                fadeOutSpec = tween(160)))
                     }
-                    items(templates, key = { it.url }) { entry ->
-                        TemplateCard(model, source, entry) {
+                    items(templates, key = { source.url + it.url }) { entry ->
+                        TemplateCard(model, source, entry,
+                            Modifier.animateItem(fadeInSpec = tween(220),
+                                placementSpec = tween(280, easing = FastOutSlowInEasing),
+                                fadeOutSpec = tween(160))) {
                             applying = source to entry
                             model.readPackages()
                         }
                     }
                 }
-                if (templates.isNotEmpty() && configurations.isNotEmpty())
+                if (configurations.isNotEmpty()) {
                     item(key = source.url + "#configurations") {
-                        StudioTitle(stringResource(R.string.studio_configurations))
+                        SectionTitle(stringResource(R.string.studio_configurations),
+                            configurations.size,
+                            Modifier.animateItem(fadeInSpec = tween(220),
+                                placementSpec = tween(280, easing = FastOutSlowInEasing),
+                                fadeOutSpec = tween(160)))
                     }
-                items(configurations, key = { it.url }) { entry ->
-                    StudioCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            entry.packages.firstOrNull()?.let { AppIcon(it) }
-                                ?: SourceIcon(R.drawable.tb_apps)
-                            Column(Modifier.weight(1f)) {
-                                StudioTitle(entry.name)
-                                Caption(if (entry.author.isNotEmpty())
-                                    stringResource(R.string.studio_version_by, entry.version, entry.author)
-                                else stringResource(R.string.studio_version, entry.version))
+                    items(configurations, key = { source.url + it.url }) { entry ->
+                        StudioCard(Modifier.animateItem(fadeInSpec = tween(220),
+                            placementSpec = tween(280, easing = FastOutSlowInEasing),
+                            fadeOutSpec = tween(160))) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                entry.packages.firstOrNull()?.let { AppIcon(it) }
+                                    ?: SourceIcon(R.drawable.tb_apps)
+                                Column(Modifier.weight(1f)) {
+                                    StudioTitle(entry.name)
+                                    Caption(if (entry.author.isNotEmpty())
+                                        stringResource(R.string.studio_version_by, entry.version, entry.author)
+                                    else stringResource(R.string.studio_version, entry.version))
+                                }
+                            }
+                            if (entry.description.isNotEmpty()) Text(entry.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant)
+                            if (entry.testedAppVersion.isNotEmpty() || entry.packages.isNotEmpty())
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (entry.testedAppVersion.isNotEmpty())
+                                        EntryChip(stringResource(R.string.studio_tested_on,
+                                            entry.testedAppVersion))
+                                    entry.packages.forEach { EntryChip(it) }
+                                }
+                            FilledTonalButton(enabled = !model.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { model.openEntry(source, entry) }) {
+                                IconLabel(R.drawable.tb_file_import,
+                                    stringResource(R.string.studio_import_configuration))
                             }
                         }
-                        if (entry.description.isNotEmpty()) Text(entry.description,
-                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (entry.testedAppVersion.isNotEmpty())
-                                EntryChip(stringResource(R.string.studio_tested_on, entry.testedAppVersion))
-                            entry.packages.forEach { EntryChip(it) }
-                        }
-                        FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
-                            onClick = { model.openEntry(source, entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
                     }
                 }
             }
@@ -516,7 +589,9 @@ private fun SourcesPage(model: StudioLibrary) {
     }
     model.catalogs.find { it.url == remove }?.let { source ->
         Confirm(stringResource(R.string.studio_remove_source_title), source.name,
-            stringResource(R.string.action_remove), { remove = null }) { remove = null; model.removeSource(source) }
+            stringResource(R.string.action_remove), { remove = null }) {
+            remove = null; model.removeSource(source)
+        }
     }
     applying?.let { (source, entry) ->
         TemplateTargetPicker(model, source, entry) { applying = null }
@@ -524,12 +599,24 @@ private fun SourcesPage(model: StudioLibrary) {
 }
 
 @Composable
+private fun SectionTitle(title: String, count: Int, modifier: Modifier = Modifier) {
+    Row(modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("$count", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp))
+    }
+}
+
+@Composable
 private fun TemplateCard(
-    model: StudioLibrary, source: Catalog, entry: CatalogEntry, apply: () -> Unit,
+    model: StudioLibrary, source: Catalog, entry: CatalogEntry,
+    modifier: Modifier = Modifier, apply: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val applied = templateInstances(model.configs, source.url, entry).size
-    StudioCard {
+    StudioCard(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SourceIcon(R.drawable.tb_template)
             Column(Modifier.weight(1f)) {

@@ -19,6 +19,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 
 /**
  * Synced means LSPosed actually holds the desired snapshot: [applied] is
@@ -57,8 +60,9 @@ internal fun configStatus(
 @Composable
 internal fun ConfigActions(
     model: StudioLibrary, item: HookConfig, inScope: Boolean,
-    synced: Boolean, syncError: String?,
+    synced: Boolean, syncError: String?, targetPackage: String?,
 ) {
+    val context = LocalContext.current
     val pending = model.awaiting == item.id
     val active = item.selected && inScope && synced
     val canAct = !model.busy && model.connected
@@ -75,25 +79,64 @@ internal fun ConfigActions(
         ConfigStatus.OFF_IN_SCOPE -> stringResource(R.string.studio_status_off_in_scope)
         ConfigStatus.OFF_NEEDS_SCOPE -> stringResource(R.string.studio_status_off_needs_scope)
     })
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Quick actions in one row: enable/disable, edit, force stop, with
+    // the open-app icon fixed at the row's end corner. Rarer actions
+    // live in the card's overflow menu. Every label is single-line and
+    // the paddings are compact so a long primary label (scope request)
+    // can never squeeze Force stop onto two lines or push the open
+    // icon out of the row.
+    val primaryPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+    val textPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         when {
-            pending -> OutlinedButton(onClick = model::cancelRequest) {
-                Text(stringResource(R.string.studio_cancel_request))
+            pending -> OutlinedButton(onClick = model::cancelRequest,
+                contentPadding = primaryPadding) {
+                Text(stringResource(R.string.studio_cancel_request),
+                    maxLines = 1, softWrap = false)
             }
-            active -> FilledTonalButton(enabled = !model.busy, onClick = { model.enable(item, false) }) {
-                Text(stringResource(R.string.studio_disable))
+            active -> FilledTonalButton(enabled = !model.busy,
+                contentPadding = primaryPadding,
+                onClick = { model.enable(item, false) }) {
+                Text(stringResource(R.string.studio_disable),
+                    maxLines = 1, softWrap = false)
             }
-            !item.selected -> Button(enabled = canAct, onClick = { model.enable(item, true) }) {
+            !item.selected -> Button(enabled = canAct, contentPadding = primaryPadding,
+                onClick = { model.enable(item, true) }) {
                 Text(stringResource(
-                    if (!inScope) R.string.studio_request_scope_and_enable else R.string.studio_enable))
+                    if (!inScope) R.string.studio_request_scope else R.string.studio_enable),
+                    maxLines = 1, softWrap = false)
             }
         }
         if (item.selected && !active && !pending)
-            TextButton(enabled = !model.busy, onClick = { model.enable(item, false) }) {
-                Text(stringResource(R.string.studio_disable))
+            TextButton(enabled = !model.busy, contentPadding = textPadding,
+                onClick = { model.enable(item, false) }) {
+                Text(stringResource(R.string.studio_disable),
+                    maxLines = 1, softWrap = false)
             }
-        TextButton(enabled = !model.busy, onClick = { model.edit(item) }) {
-            IconLabel(R.drawable.tb_pencil, stringResource(R.string.studio_edit_rules))
+        TextButton(enabled = !model.busy, contentPadding = textPadding,
+            onClick = { model.edit(item) }) {
+            Text(stringResource(R.string.studio_edit_rules),
+                maxLines = 1, softWrap = false)
+        }
+        targetPackage?.let { packageName ->
+            TextButton(contentPadding = textPadding, onClick = {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)))
+            }) {
+                Text(stringResource(R.string.studio_force_stop),
+                    maxLines = 1, softWrap = false)
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(modifier = Modifier.size(40.dp), onClick = {
+                context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?.let(context::startActivity)
+                    ?: run { model.message = context.getString(R.string.studio_no_launch_activity) }
+            }) {
+                Icon(painterResource(R.drawable.tb_external_link),
+                    stringResource(R.string.studio_open_app),
+                    tint = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }
