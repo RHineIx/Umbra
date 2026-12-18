@@ -90,6 +90,9 @@ private fun isIdentifier(name: String): Boolean {
 private fun isClassName(name: String): Boolean = name.split('.').all(::isIdentifier)
 private val packageName = Regex("""[A-Za-z][\w]*(\.[A-Za-z][\w]*)+""")
 
+/** Same package-name rule config validation applies to target lines. */
+internal fun isValidPackageName(name: String): Boolean = packageName.matches(name.trim())
+
 internal data class HookRule(
     val name: String = "",
     val lookup: Lookup = Lookup.EXACT,
@@ -450,12 +453,16 @@ internal data class ConfigOrigin(
     // when the catalog omitted it or the config predates this field.
     val author: String = "",
     val testedAppVersion: String = "",
+    // True when this config was applied from a catalog template to a
+    // user-chosen target; updates then keep that target and name.
+    val template: Boolean = false,
 ) {
     fun json() = JSONObject().put("catalogUrl", catalogUrl).put("entryUrl", entryUrl)
         .put("entryName", entryName).put("version", version)
         .also { json ->
             if (author.isNotEmpty()) json.put("author", author)
             if (testedAppVersion.isNotEmpty()) json.put("testedAppVersion", testedAppVersion)
+            if (template) json.put("template", true)
         }
 
     companion object {
@@ -467,7 +474,8 @@ internal data class ConfigOrigin(
             val origin = ConfigOrigin(text("catalogUrl"), text("entryUrl"),
                 text("entryName"), text("version"),
                 author = text("author").take(100),
-                testedAppVersion = text("testedAppVersion").take(100))
+                testedAppVersion = text("testedAppVersion").take(100),
+                template = j.optBoolean("template", false))
             val valid = origin.catalogUrl.startsWith("https://") &&
                 origin.entryUrl.startsWith("https://") &&
                 origin.entryName.isNotEmpty() && origin.version.isNotEmpty() &&

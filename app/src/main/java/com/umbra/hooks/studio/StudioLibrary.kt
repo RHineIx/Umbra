@@ -34,6 +34,9 @@ internal data class CatalogEntry(
     val name: String, val version: String, val packages: List<String>, val url: String,
     // Optional catalog metadata; blank when the catalog omits it.
     val author: String = "", val description: String = "", val testedAppVersion: String = "",
+    // Catalog "type":"template": no fixed target; applying it asks the
+    // user for an app and creates a normal config for that target.
+    val template: Boolean = false,
 )
 
 /** A newer catalog version of a library configuration. */
@@ -80,7 +83,12 @@ private fun catalogEntryFor(config: HookConfig, catalogs: List<Catalog>): Pair<C
     } ?: return null
     val entry = catalog.entries.firstOrNull { it.url == origin.entryUrl }
         ?: catalog.entries.firstOrNull {
-            it.name == origin.entryName && it.packages.toSet() == config.targets().toSet()
+            // A template instance targets a user-chosen app, so its
+            // packages never match the entry's (empty) list; name and
+            // template kind are the fallback identity there.
+            it.name == origin.entryName &&
+                if (origin.template) it.template
+                else it.packages.toSet() == config.targets().toSet()
         } ?: return null
     return catalog to entry
 }
@@ -117,7 +125,47 @@ internal fun enrichConfigOrigins(
 
 internal fun configOrigin(catalogUrl: String, entry: CatalogEntry) = ConfigOrigin(
     catalogUrl, entry.url, entry.name, entry.version,
-    author = entry.author, testedAppVersion = entry.testedAppVersion)
+    author = entry.author, testedAppVersion = entry.testedAppVersion,
+    template = entry.template)
+
+/** Library instances already applied from [entry] of [catalogUrl]. */
+internal fun templateInstances(
+    configs: List<HookConfig>, catalogUrl: String, entry: CatalogEntry,
+): List<HookConfig> = configs.filter { config ->
+    val origin = config.origin
+    origin != null && origin.template &&
+        normalizeCatalogUrl(origin.catalogUrl) == normalizeCatalogUrl(catalogUrl) &&
+        origin.entryUrl == entry.url
+}
+
+/** True when [entry] is already applied to [target]; one instance per target. */
+internal fun isTemplateApplied(
+    configs: List<HookConfig>, catalogUrl: String, entry: CatalogEntry, target: String,
+): Boolean = templateInstances(configs, catalogUrl, entry)
+    .any { it.targets() == listOf(target.trim()) }
+
+/** The library config created by applying a fetched template to [target]. */
+internal fun appliedTemplate(
+    fetched: HookConfig, catalogUrl: String, entry: CatalogEntry, target: String,
+): HookConfig = fetched.copy(
+    id = java.util.UUID.randomUUID().toString(),
+    name = entry.name, packages = target.trim(), selected = false,
+    origin = configOrigin(catalogUrl, entry))
+
+/**
+ * A catalog update over [item]. A template instance keeps the target,
+ * name and enabled state the user chose; only the rules (and process
+ * scope) come from the newer template document.
+ */
+internal fun updatedConfig(
+    item: HookConfig, fetched: HookConfig, catalogUrl: String, entry: CatalogEntry,
+): HookConfig =
+    if (item.origin?.template == true)
+        fetched.copy(id = item.id, name = item.name, packages = item.packages,
+            selected = item.selected, origin = configOrigin(catalogUrl, entry))
+    else
+        fetched.copy(id = item.id, selected = item.selected,
+            origin = configOrigin(catalogUrl, entry))
 internal data class RuleTestReport(val app: String, val version: String, val steps: List<String>,
     val matches: List<String>, val selected: List<String>)
 internal data class BrowseEntry(val owner: String, val name: String, val descriptor: String,
@@ -145,7 +193,10 @@ internal data class Catalog(val url: String, val name: String, val entries: List
                         URL(URL(url), entry.getString("downloadUrl")).toString(),
                         author = optionalText(entry, "author", 100),
                         description = optionalText(entry, "description", 1000),
-                        testedAppVersion = optionalText(entry, "testedAppVersion", 100))
+                        testedAppVersion = optionalText(entry, "testedAppVersion", 100),
+                        // Unknown or absent type reads as a plain
+                        // configuration, so older catalogs parse as before.
+                        template = optionalText(entry, "type", 32) == "template")
                 }, document)
         }
     }
@@ -491,8 +542,7 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
         val update = configUpdates[item.id]
             ?: throw IllegalStateException("No update is available for this configuration.")
         val fetched = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(update.entry.url)) }
-        val updated = fetched.copy(id = item.id, selected = item.selected,
-            origin = configOrigin(update.catalogUrl, update.entry))
+        val updated = updatedConfig(item, fetched, update.catalogUrl, update.entry)
         if (updated.selected) approve(updated.targets(), item.id)
         storeConfig(updated, updated.selected)
         configUpdates = configUpdates - item.id
@@ -634,10 +684,30 @@ internal class StudioLibrary(app: Application) : AndroidViewModel(app) {
     }
 
     fun openEntry(source: Catalog, entry: CatalogEntry) = work {
+        require(!entry.template) { "Apply this template to an app instead." }
         val item = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }
         // Remember where it came from so later catalog versions surface
         // as updates on its Library card once it is saved.
         edit(item.copy(origin = configOrigin(source.url, entry)))
+    }
+
+    /**
+     * Applies a catalog template to one chosen [target] app, creating a
+     * normal (disabled) library configuration. Enabling stays the usual
+     * Library action, which requests LSPosed scope for the target.
+     */
+    fun applyTemplate(source: Catalog, entry: CatalogEntry, target: String) = work {
+        require(entry.template) { "This catalog entry is not a template." }
+        val chosen = target.trim()
+        require(isValidPackageName(chosen)) { "Enter a valid app package." }
+        require(!isTemplateApplied(configs, source.url, entry, chosen)) {
+            "${entry.name} is already applied to $chosen."
+        }
+        val fetched = withContext(Dispatchers.IO) { HookConfig.importDocument(fetch(entry.url)) }
+        val item = appliedTemplate(fetched, source.url, entry, chosen)
+        item.problem()?.let { throw IllegalArgumentException(it) }
+        storeConfig(item, sync = false)
+        message = "Applied ${entry.name} to $chosen. Enable it from Library to request scope."
     }
 
     fun readPackages() = work {

@@ -318,9 +318,12 @@ private fun LibraryPage(model: StudioLibrary) {
                                 }
                             }
                         }
-                        if (targets.isNotEmpty() || item.origin?.testedAppVersion?.isNotEmpty() == true)
+                        if (targets.isNotEmpty() || item.origin?.testedAppVersion?.isNotEmpty() == true ||
+                            item.origin?.template == true)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (item.origin?.template == true)
+                                    EntryChip(stringResource(R.string.studio_template))
                                 item.origin?.testedAppVersion?.takeIf(String::isNotEmpty)?.let {
                                     EntryChip(stringResource(R.string.studio_tested_on, it))
                                 }
@@ -420,6 +423,7 @@ private fun SourcesPage(model: StudioLibrary) {
     var address by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var remove by rememberSaveable { mutableStateOf<String?>(null) }
+    var applying by remember { mutableStateOf<Pair<Catalog, CatalogEntry>?>(null) }
     val colors = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { StudioCard {
@@ -465,28 +469,47 @@ private fun SourcesPage(model: StudioLibrary) {
                     }
                 }
             } }
-            if (expanded == source.url) items(source.entries, key = { it.url }) { entry ->
-                StudioCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        entry.packages.firstOrNull()?.let { AppIcon(it) }
-                            ?: SourceIcon(R.drawable.tb_apps)
-                        Column(Modifier.weight(1f)) {
-                            StudioTitle(entry.name)
-                            Caption(if (entry.author.isNotEmpty())
-                                stringResource(R.string.studio_version_by, entry.version, entry.author)
-                            else stringResource(R.string.studio_version, entry.version))
+            if (expanded == source.url) {
+                val templates = source.entries.filter { it.template }
+                val configurations = source.entries.filterNot { it.template }
+                if (templates.isNotEmpty()) {
+                    item(key = source.url + "#templates") {
+                        StudioTitle(stringResource(R.string.studio_templates))
+                    }
+                    items(templates, key = { it.url }) { entry ->
+                        TemplateCard(model, source, entry) {
+                            applying = source to entry
+                            model.readPackages()
                         }
                     }
-                    if (entry.description.isNotEmpty()) Text(entry.description,
-                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (entry.testedAppVersion.isNotEmpty())
-                            EntryChip(stringResource(R.string.studio_tested_on, entry.testedAppVersion))
-                        entry.packages.forEach { EntryChip(it) }
+                }
+                if (templates.isNotEmpty() && configurations.isNotEmpty())
+                    item(key = source.url + "#configurations") {
+                        StudioTitle(stringResource(R.string.studio_configurations))
                     }
-                    FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
-                        onClick = { model.openEntry(source, entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
+                items(configurations, key = { it.url }) { entry ->
+                    StudioCard {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            entry.packages.firstOrNull()?.let { AppIcon(it) }
+                                ?: SourceIcon(R.drawable.tb_apps)
+                            Column(Modifier.weight(1f)) {
+                                StudioTitle(entry.name)
+                                Caption(if (entry.author.isNotEmpty())
+                                    stringResource(R.string.studio_version_by, entry.version, entry.author)
+                                else stringResource(R.string.studio_version, entry.version))
+                            }
+                        }
+                        if (entry.description.isNotEmpty()) Text(entry.description,
+                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (entry.testedAppVersion.isNotEmpty())
+                                EntryChip(stringResource(R.string.studio_tested_on, entry.testedAppVersion))
+                            entry.packages.forEach { EntryChip(it) }
+                        }
+                        FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
+                            onClick = { model.openEntry(source, entry) }) { IconLabel(R.drawable.tb_file_import, stringResource(R.string.studio_import_configuration)) }
+                    }
                 }
             }
         }
@@ -495,4 +518,105 @@ private fun SourcesPage(model: StudioLibrary) {
         Confirm(stringResource(R.string.studio_remove_source_title), source.name,
             stringResource(R.string.action_remove), { remove = null }) { remove = null; model.removeSource(source) }
     }
+    applying?.let { (source, entry) ->
+        TemplateTargetPicker(model, source, entry) { applying = null }
+    }
+}
+
+@Composable
+private fun TemplateCard(
+    model: StudioLibrary, source: Catalog, entry: CatalogEntry, apply: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val applied = templateInstances(model.configs, source.url, entry).size
+    StudioCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SourceIcon(R.drawable.tb_template)
+            Column(Modifier.weight(1f)) {
+                StudioTitle(entry.name)
+                Caption(if (entry.author.isNotEmpty())
+                    stringResource(R.string.studio_version_by, entry.version, entry.author)
+                else stringResource(R.string.studio_version, entry.version))
+            }
+        }
+        if (entry.description.isNotEmpty()) Text(entry.description,
+            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            EntryChip(stringResource(R.string.studio_template))
+            EntryChip(stringResource(R.string.studio_any_app))
+            if (applied == 1) EntryChip(stringResource(R.string.studio_applied_to_one_app))
+            else if (applied > 1) EntryChip(stringResource(R.string.studio_applied_to_apps, applied))
+        }
+        FilledTonalButton(enabled = !model.busy, modifier = Modifier.fillMaxWidth(),
+            onClick = apply) {
+            IconLabel(R.drawable.tb_ad_off, stringResource(R.string.studio_apply_to_app))
+        }
+    }
+}
+
+/**
+ * Picks the one target app for a template instance: an installed
+ * launcher app, or a package typed by hand for apps without one.
+ * Targets the template already covers are shown but not selectable.
+ */
+@Composable
+private fun TemplateTargetPicker(
+    model: StudioLibrary, source: Catalog, entry: CatalogEntry, close: () -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf("") }
+    val installed = model.packages
+    val choices = installed
+        .filter { it.first.contains(query, true) || it.second.contains(query, true) }
+    val manualValid = isValidPackageName(manual)
+    val manualApplied = manualValid &&
+        isTemplateApplied(model.configs, source.url, entry, manual.trim())
+    AlertDialog(onDismissRequest = close,
+        title = { Text(stringResource(R.string.studio_choose_target_app)) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Caption(stringResource(R.string.studio_template_target_body, entry.name))
+                Field(stringResource(R.string.studio_search_app), query, { query = it })
+                if (choices.isEmpty()) Caption(stringResource(
+                    if (model.busy) R.string.studio_loading_apps else R.string.studio_no_matching_apps))
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                    items(choices, key = { it.second }) { (label, pkg) ->
+                        val already = isTemplateApplied(model.configs, source.url, entry, pkg)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon(pkg)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Caption(pkg)
+                            }
+                            if (already) Caption(stringResource(R.string.studio_already_applied))
+                            else TextButton(enabled = !model.busy, onClick = {
+                                model.applyTemplate(source, entry, pkg); close()
+                            }) { Text(stringResource(R.string.studio_apply)) }
+                        }
+                    }
+                }
+                OutlinedTextField(manual, { manual = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text(stringResource(R.string.studio_manual_package)) },
+                    isError = manual.isNotBlank() && !manualValid,
+                    supportingText = {
+                        when {
+                            manual.isNotBlank() && !manualValid ->
+                                Text(stringResource(R.string.studio_invalid_package))
+                            manualApplied ->
+                                Text(stringResource(R.string.studio_already_applied))
+                        }
+                    })
+                Button(enabled = manualValid && !manualApplied && !model.busy,
+                    modifier = Modifier.fillMaxWidth(), onClick = {
+                        model.applyTemplate(source, entry, manual.trim()); close()
+                    }) { IconLabel(R.drawable.tb_template, stringResource(R.string.studio_apply_to_app)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = close) { Text(stringResource(R.string.action_cancel)) }
+        })
 }
