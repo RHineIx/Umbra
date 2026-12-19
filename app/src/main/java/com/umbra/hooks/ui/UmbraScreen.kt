@@ -13,7 +13,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -268,7 +267,7 @@ private fun StatusCard(
         label = "status activation",
     )
     val evaluator = remember { ArgbEvaluator() }
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = LocalUmbraDark.current
     // Soften only the light status containers using the current Material You palette.
     val inactiveContainer = if (darkTheme) colors.errorContainer else lerp(colors.errorContainer, colors.surface, .60f)
     val activeContainer = if (darkTheme) colors.primaryContainer else lerp(colors.primaryContainer, colors.surface, .60f)

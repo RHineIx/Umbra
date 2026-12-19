@@ -37,6 +37,9 @@ import com.umbra.hooks.ui.ScopeStatus
 import com.umbra.hooks.ui.UmbraScreen
 import com.umbra.hooks.ui.UmbraSnackbarHost
 import com.umbra.hooks.ui.snackbarDuration
+import com.umbra.hooks.ui.FloatingThemeTab
+import com.umbra.hooks.ui.ThemeMode
+import com.umbra.hooks.ui.ThemePrefs
 import com.umbra.hooks.ui.UmbraTheme
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
@@ -85,7 +88,10 @@ class MainActivity : ComponentActivity() {
         installedVersion = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "Unknown"
         setContent {
             val state = viewModel.uiState.collectAsStateWithLifecycle().value
-            UmbraTheme {
+            var themeMode by remember { mutableStateOf(ThemePrefs.mode(this@MainActivity)) }
+            var dynamicColor by remember {
+                mutableStateOf(ThemePrefs.dynamicColor(this@MainActivity)) }
+            UmbraTheme(themeMode, dynamicColor) {
                 var showStudio by rememberSaveable { mutableStateOf(false) }
                 val snack = remember { SnackbarHostState() }
                 LaunchedEffect(message) {
@@ -147,6 +153,15 @@ class MainActivity : ComponentActivity() {
                         HookStudio(studio) { showStudio = false }
                     }
                     UmbraSnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+                    FloatingThemeTab(themeMode, dynamicColor,
+                        onModeChange = { mode ->
+                            themeMode = mode
+                            ThemePrefs.saveMode(this@MainActivity, mode)
+                        },
+                        onDynamicColorChange = { enabled ->
+                            dynamicColor = enabled
+                            ThemePrefs.saveDynamicColor(this@MainActivity, enabled)
+                        })
                 }
             }
         }

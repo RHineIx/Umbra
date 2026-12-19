@@ -2,7 +2,6 @@ package com.umbra.hooks.ui
 
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +35,7 @@ internal fun GooglePlaySettingsContent(scope: ScopeStatus, onMessage: (String) -
     val status = remember(revision) { prefs.getString(Billing.STATUS, null) }
     val version = remember(revision) { prefs.getString(Billing.VERSION, null) }
     val colors = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = LocalUmbraDark.current
     val reportColor = when (status) {
         "ready" -> if (dark) Color(0xFF4ADE80) else Color(0xFF15803D)
         "unsupported" -> if (dark) Color(0xFFF87171) else Color(0xFFB91C1C)
