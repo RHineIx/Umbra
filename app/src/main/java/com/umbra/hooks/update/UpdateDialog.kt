@@ -80,6 +80,9 @@ internal object UpdateDialog {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCanceledOnTouchOutside(false)
         val root = LinearLayout(context).apply {
+            // English-only UI: keep this view dialog LTR under RTL locales,
+            // matching the forced layout direction in UmbraTheme.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(16))
             background = rounded(colors.surface, 28)

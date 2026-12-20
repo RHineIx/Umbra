@@ -16,7 +16,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
@@ -153,7 +155,13 @@ fun UmbraTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamicColor: Boolean = false
         dark -> UmbraDarkScheme
         else -> UmbraLightScheme
     }
-    CompositionLocalProvider(LocalUmbraDark provides dark) {
+    // The UI is English-only by design: force LTR so an Arabic (or any
+    // RTL) system locale cannot mirror the layout, tabs, floating theme
+    // tab or slide animations. Dialogs and menus inherit this from here.
+    CompositionLocalProvider(
+        LocalUmbraDark provides dark,
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = UmbraTypography,
