@@ -371,18 +371,48 @@ internal data class HookRule(
         }
     }
 
-    fun json() = JSONObject().put("name", name).put("lookup", lookup.name)
-        .put("owner", owner).put("method", method).put("needle", needle)
-        .put("parameters", parameters).put("matchParameters", matchParameters).put("consecutive", consecutive)
-        .put("returnType", returnType).put("flags", JSONArray(flags.sorted()))
-        .put("selection", selection.name).put("index", index).put("action", action.name).put("value", value).put("count", count).put("opcodes", opcodes)
-        .put("enabled", enabled).put("targetKind", targetKind.name).put("condition", condition).put("trace", trace)
-        .put("group", group).put("maxClasses", maxClasses).put("maxPerClass", maxPerClass)
-        .put("maxTotal", maxTotal).put("excludeLibraryClasses", excludeLibraryClasses)
-        .put("anchorMethod", anchorMethod).put("firstClassOnly", firstClassOnly)
-        .put("fallbackOwner", fallbackOwner).put("namePatterns", namePatterns)
-        .put("parameterClass", parameterClass).put("excludeOwnerContains", excludeOwnerContains)
-        .put("deferUntilAppInit", deferUntilAppInit)
+    /**
+     * Compact document form: fields holding their default (or empty)
+     * value are omitted, and [from] fills them back on import. This
+     * keeps exported/shared/catalog JSON readable instead of padding
+     * every rule with `"index": ""`-style noise. The one empty value
+     * that is meaningful — Return text with empty text — is kept.
+     */
+    fun json(): JSONObject {
+        val json = JSONObject().put("name", name)
+        if (lookup != Lookup.EXACT) json.put("lookup", lookup.name)
+        if (owner.isNotEmpty()) json.put("owner", owner)
+        if (method.isNotEmpty()) json.put("method", method)
+        if (needle.isNotEmpty()) json.put("needle", needle)
+        if (parameters.isNotEmpty()) json.put("parameters", parameters)
+        if (matchParameters) json.put("matchParameters", true)
+        if (consecutive) json.put("consecutive", true)
+        if (returnType.isNotEmpty()) json.put("returnType", returnType)
+        if (flags.isNotEmpty()) json.put("flags", JSONArray(flags.sorted()))
+        if (selection != Selection.UNIQUE) json.put("selection", selection.name)
+        if (index.isNotEmpty()) json.put("index", index)
+        if (action != Action.SKIP) json.put("action", action.name)
+        if (value.isNotEmpty() || action == Action.TEXT) json.put("value", value)
+        if (count.isNotEmpty()) json.put("count", count)
+        if (opcodes.isNotEmpty()) json.put("opcodes", opcodes)
+        if (!enabled) json.put("enabled", false)
+        if (targetKind != TargetKind.METHOD) json.put("targetKind", targetKind.name)
+        if (condition.isNotEmpty()) json.put("condition", condition)
+        if (trace) json.put("trace", true)
+        if (group.isNotEmpty()) json.put("group", group)
+        if (maxClasses.isNotEmpty()) json.put("maxClasses", maxClasses)
+        if (maxPerClass.isNotEmpty()) json.put("maxPerClass", maxPerClass)
+        if (maxTotal.isNotEmpty()) json.put("maxTotal", maxTotal)
+        if (!excludeLibraryClasses) json.put("excludeLibraryClasses", false)
+        if (anchorMethod.isNotEmpty()) json.put("anchorMethod", anchorMethod)
+        if (firstClassOnly) json.put("firstClassOnly", true)
+        if (fallbackOwner.isNotEmpty()) json.put("fallbackOwner", fallbackOwner)
+        if (namePatterns.isNotEmpty()) json.put("namePatterns", namePatterns)
+        if (parameterClass.isNotEmpty()) json.put("parameterClass", parameterClass)
+        if (excludeOwnerContains.isNotEmpty()) json.put("excludeOwnerContains", excludeOwnerContains)
+        if (deferUntilAppInit) json.put("deferUntilAppInit", true)
+        return json
+    }
 
     companion object {
         val allowedFlags = listOf("public", "protected", "private", "static", "final")
@@ -414,13 +444,21 @@ internal data class HookRule(
         }
 
         fun from(j: JSONObject): HookRule {
-            val flags = strings(j.getJSONArray("flags")).toSet()
+            // Omitted fields take the HookRule defaults, matching the
+            // compact form json() writes; full documents from older
+            // exports and the catalog parse exactly as before.
+            val flags = j.optJSONArray("flags")?.let(::strings)?.toSet().orEmpty()
             require(flags.all { it in allowedFlags }) { "Unknown access flag." }
-            return HookRule(j.getString("name"), Lookup.valueOf(j.getString("lookup")),
-                j.getString("owner"), j.getString("method"), j.getString("needle"),
-                j.getString("parameters"), j.getBoolean("matchParameters"), j.getBoolean("consecutive"),
-                j.getString("returnType"), flags, Selection.valueOf(j.getString("selection")),
-                j.getString("index"), Action.valueOf(j.getString("action")), j.getString("value"), j.optString("count"), j.optString("opcodes"),
+            return HookRule(j.getString("name"),
+                Lookup.valueOf(j.optString("lookup", Lookup.EXACT.name)),
+                j.optString("owner"), j.optString("method"), j.optString("needle"),
+                j.optString("parameters"), j.optBoolean("matchParameters", false),
+                j.optBoolean("consecutive", false),
+                j.optString("returnType"), flags,
+                Selection.valueOf(j.optString("selection", Selection.UNIQUE.name)),
+                j.optString("index"),
+                Action.valueOf(j.optString("action", Action.SKIP.name)),
+                j.optString("value"), j.optString("count"), j.optString("opcodes"),
                 j.optBoolean("enabled", true),
                 runCatching { TargetKind.valueOf(j.optString("targetKind", "METHOD")) }.getOrDefault(TargetKind.METHOD),
                 j.optString("condition"), j.optBoolean("trace", false),
@@ -504,10 +542,12 @@ internal data class HookConfig(
         return null
     }
 
-    fun json() = JSONObject().put("format", "umbra.hooks").put("schemaVersion", 1)
-        .put("name", name.trim()).put("packages", JSONArray(targets()))
-        .put("mainProcessOnly", mainProcessOnly)
-        .put("rules", JSONArray().also { a -> rules.forEach { a.put(it.json()) } })
+    fun json(): JSONObject {
+        val json = JSONObject().put("format", "umbra.hooks").put("schemaVersion", 1)
+            .put("name", name.trim()).put("packages", JSONArray(targets()))
+        if (mainProcessOnly) json.put("mainProcessOnly", true)
+        return json.put("rules", JSONArray().also { a -> rules.forEach { a.put(it.json()) } })
+    }
 
     companion object {
         fun importDocument(j: JSONObject): HookConfig {
