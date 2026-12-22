@@ -332,21 +332,19 @@ private fun DesignEmpty(title: String, body: String, modifier: Modifier = Modifi
 }
 
 /**
- * Opens the catalog submit page pre-filled with this configuration. Very
- * large configurations would overflow a safe URL length, so those are
- * copied to the clipboard and the empty page opens for pasting instead.
+ * Submits this configuration to the catalog via the Telegram bot. The bot
+ * link cannot carry the configuration, so its JSON is copied to the
+ * clipboard for pasting or uploading in the bot.
  */
 private fun submitToCatalog(context: android.content.Context, item: HookConfig, model: StudioLibrary) {
     val json = item.json().toString()
-    val url = SubmitLink.build(json)
-    if (url == null) {
-        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(item.name, json))
-        model.message = context.getString(R.string.studio_submit_too_large)
-    }
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(item.name, json))
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url ?: SubmitLink.PAGE)))
-    }.onFailure { model.message = context.getString(R.string.studio_no_browser) }
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CatalogSubmit.URL)))
+    }.onSuccess {
+        model.message = context.getString(R.string.studio_submit_copied)
+    }.onFailure { model.message = context.getString(R.string.studio_no_app_for_bot) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

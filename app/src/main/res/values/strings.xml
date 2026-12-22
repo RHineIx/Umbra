@@ -122,8 +122,8 @@
     <string name="studio_view_edit_json">View or edit JSON</string>
     <string name="studio_export_json">Export JSON</string>
     <string name="studio_submit_catalog">Submit to catalog</string>
-    <string name="studio_submit_too_large">This configuration is too large to send in a link, so its JSON was copied. Paste it on the submit page.</string>
-    <string name="studio_no_browser">No browser app was found to open the submit page.</string>
+    <string name="studio_submit_copied">Configuration JSON copied. Paste or upload it in the @UmbraConfigsBot Telegram bot.</string>
+    <string name="studio_no_app_for_bot">No app was found to open the Telegram bot. The configuration JSON was copied.</string>
     <string name="studio_open_app">Open app</string>
     <string name="studio_force_stop">Force stop</string>
     <string name="studio_no_launch_activity">This app has no launch activity.</string>
