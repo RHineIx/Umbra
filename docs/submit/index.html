@@ -45,6 +45,10 @@ button:active{transform:scale(.98)}
 .step span{color:var(--muted);font-size:14px}
 .note{color:var(--muted);font-size:13.5px;margin-top:18px}
 input[readonly]{border-style:dashed;color:var(--on-container)}
+[hidden]{display:none!important}
+.toolong{margin-top:16px;border-radius:14px;padding:13px 15px;font-size:14px;background:rgba(240,184,174,.08);border:1px solid rgba(240,184,174,.4);color:var(--error)}
+.toolong textarea{min-height:110px;margin-top:10px}
+.toolong .actions{margin-top:12px}
 </style>
 </head>
 <body>
@@ -91,6 +95,14 @@ input[readonly]{border-style:dashed;color:var(--on-container)}
 
     <div class="actions">
       <button class="primary" id="submit" disabled>Continue on GitHub</button>
+    </div>
+    <div class="toolong" id="toolong" hidden>
+      This configuration is too large to pre-fill through a GitHub link, so the request would fail with “URL too long”. Copy the configuration below, open the request, and paste it into the <strong>Configuration JSON</strong> field there.
+      <textarea id="copyjson" readonly spellcheck="false"></textarea>
+      <div class="actions">
+        <button class="ghost" id="copybtn" type="button">Copy configuration JSON</button>
+        <button class="ghost" id="openblank" type="button">Open GitHub request</button>
+      </div>
     </div>
     <p class="note">You need a free GitHub account to send the request. Nothing is published until a maintainer approves it.</p>
   </div>
@@ -164,8 +176,29 @@ function read(f){f.text().then(t=>{$('json').value=t;autofill();});}
   if(params.get('description')){$('desc').value=params.get('description');descCount();}
   if(config||params.get('author')||params.get('tested')||params.get('description'))validate();
 })();
-$('submit').addEventListener('click',()=>{
-  if(!validate())return;
+// The whole config travels inside the GitHub issue URL, and GitHub
+// rejects over-long URLs ("Whoa there! Your request URL is too long").
+// The app's export writes every rule field, but the engine fills the
+// optional ones with these defaults when they are absent, so dropping
+// default-valued fields shrinks the URL without changing the config.
+// Required fields (name, lookup, owner, method, needle, parameters,
+// matchParameters, consecutive, returnType, flags, selection, index,
+// action, value) are always kept, even when empty.
+const RULE_DEFAULTS={count:'',opcodes:'',enabled:true,targetKind:'METHOD',condition:'',trace:false,group:'',maxClasses:'',maxPerClass:'',maxTotal:'',excludeLibraryClasses:true,anchorMethod:'',firstClassOnly:false,fallbackOwner:'',namePatterns:'',parameterClass:'',excludeOwnerContains:'',deferUntilAppInit:false};
+function compactConfig(doc){
+  const out={...doc};
+  if(out.mainProcessOnly===false)delete out.mainProcessOnly;
+  for(const key of ['author','description','testedAppVersion'])if(!out[key])delete out[key];
+  out.rules=doc.rules.map(rule=>{
+    const compact={...rule};
+    for(const [key,value] of Object.entries(RULE_DEFAULTS))if(compact[key]===value)delete compact[key];
+    return compact;
+  });
+  return out;
+}
+// GitHub starts rejecting issue URLs around 8 KB; stay safely under it.
+const MAX_ISSUE_URL=7800;
+function issueUrl(configText){
   const params=new URLSearchParams({
     template:'add-config.yml',
     title:'[Config] '+$('name').value.trim(),
@@ -173,11 +206,34 @@ $('submit').addEventListener('click',()=>{
     package:$('pkg').value.trim(),
     author:$('author').value.trim(),
     tested:$('tested').value.trim(),
-    description:$('desc').value.trim(),
-    config:JSON.stringify(JSON.parse($('json').value))
+    description:$('desc').value.trim()
   });
-  window.open('https://github.com/RHineIx/Umbra-Configs/issues/new?'+params.toString(),'_blank');
+  if(configText!==null)params.set('config',configText);
+  return 'https://github.com/RHineIx/Umbra-Configs/issues/new?'+params.toString();
+}
+$('submit').addEventListener('click',()=>{
+  if(!validate())return;
+  const compact=JSON.stringify(compactConfig(JSON.parse($('json').value)));
+  const url=issueUrl(compact);
+  if(url.length<=MAX_ISSUE_URL){
+    $('toolong').hidden=true;
+    window.open(url,'_blank');
+  }else{
+    // Still too large even compacted: hand over the JSON for a manual
+    // paste into an otherwise pre-filled request instead of a dead link.
+    $('copyjson').value=compact;
+    $('toolong').hidden=false;
+    $('toolong').scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
 });
+$('copybtn').addEventListener('click',async()=>{
+  const box=$('copyjson');
+  try{await navigator.clipboard.writeText(box.value);}
+  catch(e){box.select();document.execCommand('copy');}
+  $('copybtn').textContent='Copied';
+  setTimeout(()=>$('copybtn').textContent='Copy configuration JSON',2000);
+});
+$('openblank').addEventListener('click',()=>window.open(issueUrl(null),'_blank'));
 validate();
 </script>
 </body>
