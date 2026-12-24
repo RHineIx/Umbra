@@ -21,7 +21,6 @@ internal class InjectedUpdateHook(private val module: XposedModule, private val 
     @Volatile private var detached = false
     private var resumed = WeakReference<Activity>(null)
     private var dialog: Dialog? = null
-    private var nextAttempt = 0L
     private var pending = false
     private var generation = 0L
 
@@ -83,10 +82,6 @@ internal class InjectedUpdateHook(private val module: XposedModule, private val 
                 main.postDelayed({ awaitWindow() }, 350L)
                 return
             }
-            if (SystemClock.elapsedRealtime() < nextAttempt) {
-                report("Check throttled")
-                return
-            }
             report("Window ready; requesting central update")
             request(current)
         }
@@ -94,8 +89,8 @@ internal class InjectedUpdateHook(private val module: XposedModule, private val 
     }
 
     private fun request(activity: Activity) {
+        // Every resume checks; pending only stops overlapping requests.
         pending = true
-        nextAttempt = SystemClock.elapsedRealtime() + 60_000L
         val context = activity.applicationContext
         val reference = WeakReference(activity)
         runCatching {
@@ -134,10 +129,7 @@ internal class InjectedUpdateHook(private val module: XposedModule, private val 
                             }.onFailure { report("Dialog creation failed", it) }
                         }
                         if (token != null) {
-                            if (!shown) {
-                                nextAttempt = 0L
-                                report("Dialog not shown; releasing claim")
-                            }
+                            if (!shown) report("Dialog not shown; releasing claim")
                             finishClaim(context, token, shown)
                             if (!shown && !detached && resumed.get() !== current) resumed.get()?.let { resume(it) }
                         }
@@ -149,20 +141,21 @@ internal class InjectedUpdateHook(private val module: XposedModule, private val 
     }
 
     private fun download(activity: Activity, context: Context, token: String, update: AppUpdate) {
-        val reference = WeakReference(activity)
-        fun fallback() {
-            val current = reference.get() ?: return
-            if (!detached && current === resumed.get() && !current.isFinishing && !current.isDestroyed) {
-                UpdateDialog.openRelease(current, update)
+        dialog?.dismiss()
+        dialog = null
+        // The install activity (in Umbra) downloads with progress in the
+        // same dialog and installs via PackageInstaller. The grant token
+        // is single-use; the tag is revalidated there.
+        val intent = android.content.Intent()
+            .setComponent(android.content.ComponentName(
+                "com.umbra.hooks", "com.umbra.hooks.update.UpdateInstallActivity"))
+            .putExtra(UpdateInstallActivity.EXTRA_TAG, update.tag)
+            .putExtra(UpdateInstallActivity.EXTRA_TOKEN, token)
+        runCatching { activity.startActivity(intent) }
+            .onFailure {
+                report("Install activity launch failed", it)
+                UpdateDialog.openRelease(activity, update)
             }
-        }
-        runCatching {
-            worker.execute {
-                val result = runCatching { UpdateTransport.call(context, "download", token) }
-                    .onFailure { report("Download request failed", it) }.getOrNull()?.getString("status")
-                if (result != "download_started" && result != "download_exists") main.post { fallback() }
-            }
-        }.onFailure { fallback() }
     }
 
     private fun finishClaim(context: Context, token: String, shown: Boolean) {

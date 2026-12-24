@@ -12,7 +12,7 @@ import com.umbra.hooks.apps.GboardHook
 import com.umbra.hooks.apps.GrafikaHook
 import com.umbra.hooks.core.AppHook
 import com.umbra.hooks.update.InjectedUpdateHook
-import com.umbra.hooks.update.UpdateProvider
+import com.umbra.hooks.update.UpdateTargets
 import com.umbra.hooks.utils.Constants
 import com.umbra.hooks.utils.PrefsManager
 import io.github.libxposed.api.XposedModule
@@ -76,11 +76,7 @@ class MainHook : XposedModule() {
         if (logsEnabled) {
             log(Log.INFO, TAG, "[DEBUG] Analyzing supported package load: $packageName")
         }
-        if (packageName in UpdateProvider.TARGETS && packageName !in updateDialogs) {
-            runCatching { InjectedUpdateHook(this, packageName).also { it.install() } }
-                .onSuccess { updateDialogs[packageName] = it }
-                .onFailure { log(Log.ERROR, "UMBRA-UPDATE", "[$packageName] Lifecycle hook installation failed", it) }
-        }
+        installUpdateDialogLocked(packageName, hasEnabledCustomHook = false)
         var hook: AppHook? = null
         try {
             val instance = factory()
@@ -101,6 +97,15 @@ class MainHook : XposedModule() {
         }
     }
 
+    /** Caller must hold [lifecycleLock]. One dialog hook per package. */
+    private fun installUpdateDialogLocked(packageName: String, hasEnabledCustomHook: Boolean) {
+        if (packageName in updateDialogs) return
+        if (!UpdateTargets.eligible(packageName, hasEnabledCustomHook)) return
+        runCatching { InjectedUpdateHook(this, packageName).also { it.install() } }
+            .onSuccess { updateDialogs[packageName] = it }
+            .onFailure { log(Log.ERROR, "UMBRA-UPDATE", "[$packageName] Lifecycle hook installation failed", it) }
+    }
+
     /** Caller must hold [lifecycleLock]. */
     private fun installCustomLocked(
         param: XposedModuleInterface.PackageReadyParam,
@@ -109,7 +114,12 @@ class MainHook : XposedModule() {
         if (param.packageName in customHooks) return
         val engine = CustomHookEngine()
         try {
-            if (engine.install(this, param, appInitCompleted)) customHooks[param.packageName] = engine
+            if (engine.install(this, param, appInitCompleted)) {
+                customHooks[param.packageName] = engine
+                // Enabled custom hook in scope: this app may also show the
+                // update dialog (Gboard/Play excluded by policy).
+                installUpdateDialogLocked(param.packageName, hasEnabledCustomHook = true)
+            }
         } catch (error: Throwable) {
             engine.detach()
             log(Log.ERROR, StudioDiagnostics.TAG, "[${param.packageName}] Runtime initialization failed", error)

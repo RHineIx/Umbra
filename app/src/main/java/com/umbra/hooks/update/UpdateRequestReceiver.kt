@@ -21,8 +21,8 @@ class UpdateRequestReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Build.VERSION.SDK_INT < 34 || intent.action != ACTION) return
         val caller = sentFromPackage ?: return
-        if (caller !in UpdateProvider.TARGETS ||
-            runCatching { context.packageManager.getPackageUid(caller, 0) }.getOrNull() != sentFromUid) {
+        if (runCatching { context.packageManager.getPackageUid(caller, 0) }.getOrNull() != sentFromUid ||
+            !UpdateTargets.isEligibleCaller(context, caller)) {
             Log.w("UMBRA-UPDATE", "Rejected update request sender")
             return
         }

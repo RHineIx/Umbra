@@ -107,7 +107,23 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         version = installedVersion,
                         onUpdateClick = { update ->
-                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url))) }
+                            // Same dialog + install flow as scoped apps:
+                            // progress inside the dialog, PackageInstaller.
+                            runCatching {
+                                var dialog: android.app.Dialog? = null
+                                dialog = com.umbra.hooks.update.UpdateDialog.show(
+                                    this@MainActivity, installedVersion, update) {
+                                    dialog?.dismiss()
+                                    val token = com.umbra.hooks.update.UpdateClaims.selfGrant(update)
+                                    startActivity(Intent(
+                                        this@MainActivity,
+                                        com.umbra.hooks.update.UpdateInstallActivity::class.java)
+                                        .putExtra(com.umbra.hooks.update.UpdateInstallActivity.EXTRA_TAG, update.tag)
+                                        .putExtra(com.umbra.hooks.update.UpdateInstallActivity.EXTRA_TOKEN, token))
+                                }
+                            }.onFailure {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.url))) }
+                            }
                         },
                         onLogsChanged = viewModel::toggleLogs,
                         onHideIconChanged = ::toggleLauncherIcon,

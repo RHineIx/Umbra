@@ -20,7 +20,9 @@ internal object UpdateClaims {
                 // Defense in depth: never prompt for an update that has no
                 // verified asset URL and digest to download against.
                 val update = UpdateRules.verified(found) ?: return status("release_unavailable")
-                if (UpdateRepository.wasShown(ctx, update.tag)) return status("already_shown")
+                // No already-shown record: the dialog is offered on every
+                // start while an update is available. The lease only stops
+                // two activities prompting at the same moment.
                 val now = SystemClock.elapsedRealtime()
                 if (lease?.let { it.expires > now } == true) return status("claimed_by_another_activity")
                 val token = UUID.randomUUID().toString()
@@ -40,22 +42,28 @@ internal object UpdateClaims {
                     if (current != null && current.expires <= SystemClock.elapsedRealtime()) lease = null
                     return status("invalid_claim")
                 }
-                if (method == "shown" && !UpdateRepository.markShown(ctx, current.tag)) return status("persistence_failed")
                 lease = null
                 if (method == "release" && downloadGrant?.token == arg) downloadGrant = null
                 status("acknowledged")
             }
-            "download" -> {
-                val grant = downloadGrant
-                if (grant == null || grant.caller != caller || grant.token != arg ||
-                    grant.expires <= SystemClock.elapsedRealtime()) return status("invalid_claim")
-                val update = UpdateRepository.check(ctx)?.update
-                if (update == null || update.tag != grant.tag) return status("release_unavailable")
-                // Single-use: a replayed token must not enqueue again.
-                downloadGrant = null
-                status(UpdateDownload.enqueue(ctx, update))
-            }
             else -> status("unknown_operation")
         }
+    }
+
+    /** Grant for Umbra's own update dialog, same single-use token shape. */
+    @Synchronized fun selfGrant(update: AppUpdate): String {
+        val token = UUID.randomUUID().toString()
+        downloadGrant = Lease(update.tag, token, "com.umbra.hooks",
+            SystemClock.elapsedRealtime() + 30 * 60_000L)
+        return token
+    }
+
+    /** Single-use: the install activity consumes the grant exactly once. */
+    @Synchronized fun consumeDownload(token: String, tag: String): Boolean {
+        val grant = downloadGrant ?: return false
+        if (grant.token != token || grant.tag != tag ||
+            grant.expires <= SystemClock.elapsedRealtime()) return false
+        downloadGrant = null
+        return true
     }
 }

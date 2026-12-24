@@ -49,6 +49,20 @@ internal object UpdateRules {
     }
 
     /**
+     * Changelog as a GitHub compare between the installed and new release
+     * tags. Only canonical stable versions on both sides can form it — a
+     * prerelease or malformed installed version has no reliable base tag —
+     * so anything else falls back to the new release page.
+     */
+    fun changelogUrl(current: String, update: AppUpdate): String {
+        val old = stable.matchEntire(current.removePrefix("v"))?.let(::parse)
+        val latest = stable.matchEntire(update.tag)?.let(::parse)
+        if (old == null || latest == null || latest <= old) return update.url
+        val base = "v" + current.removePrefix("v")
+        return "https://github.com/RHineIx/Umbra/compare/$base...${update.tag}"
+    }
+
+    /**
      * Release-metadata digest, exactly as GitHub reports it ("sha256:<hex>").
      * Anything else — absent, bare hex, another algorithm, uppercase — is not
      * a digest we can verify against, so callers must fail closed on null.
@@ -88,6 +102,10 @@ internal object UpdateRules {
      */
     fun signersMatch(installed: Set<String>, candidate: Set<String>): Boolean =
         installed.isNotEmpty() && installed == candidate
+
+    /** Download progress 0..100, or null when the total size is unknown. */
+    fun progressPercent(downloaded: Long, total: Long): Int? =
+        if (total <= 0) null else (100 * downloaded / total).toInt().coerceIn(0, 100)
 
     enum class DownloadVerdict { ACCEPT, REDOWNLOAD, REJECT }
 

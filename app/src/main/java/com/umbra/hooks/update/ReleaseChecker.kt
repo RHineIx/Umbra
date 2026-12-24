@@ -10,10 +10,16 @@ import java.io.IOException
 internal object ReleaseChecker {
     private const val ENDPOINT = "https://api.github.com/repos/RHineIx/Umbra/releases/latest"
     private const val MAX_RESPONSE = 512 * 1024
-    data class Result(val update: AppUpdate?)
+    data class Result(
+        val update: AppUpdate?,
+        val etag: String? = null,
+        val notModified: Boolean = false,
+    )
 
     // A null result is a failed check, not confirmation of being up to date.
-    fun check(currentVersion: String): Result? {
+    // With an ETag this is a conditional request: GitHub's 304 answer does
+    // not count against the unauthenticated rate limit.
+    fun check(currentVersion: String, etag: String? = null): Result? {
         return try {
             val connection = URL(ENDPOINT).openConnection() as HttpURLConnection
             try {
@@ -23,7 +29,11 @@ internal object ReleaseChecker {
                 connection.requestMethod = "GET"
                 connection.setRequestProperty("Accept", "application/vnd.github+json")
                 connection.setRequestProperty("User-Agent", "Umbra")
+                if (!etag.isNullOrBlank()) connection.setRequestProperty("If-None-Match", etag)
+                if (connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED)
+                    return Result(null, etag, notModified = true)
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+                val responseEtag = connection.getHeaderField("ETag")
                 val body = connection.inputStream.use { input ->
                     val output = ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
@@ -50,12 +60,13 @@ internal object ReleaseChecker {
                     }
                 // Fail closed: a release whose asset has no usable digest is
                 // not offered at all, rather than downloaded unverified. The
-                // cost is a suppressed prompt (cached like "up to date")
-                // until the asset carries a digest; checking GitHub manually
+                // cost is a suppressed prompt until the asset carries a
+                // digest; checking GitHub manually
                 // still works.
                 val verified = UpdateRules.selectVerified(candidates)
                 Result(if (update != null && verified != null)
-                    update.copy(downloadUrl = verified.first, sha256 = verified.second) else null)
+                    update.copy(downloadUrl = verified.first, sha256 = verified.second) else null,
+                    responseEtag)
             } finally {
                 connection.disconnect()
             }

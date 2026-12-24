@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <queries>
         <intent>
@@ -37,6 +39,17 @@
             android:name=".billing.BillingAccountProvider"
             android:authorities="com.umbra.hooks.billing"
             android:exported="true" />
+
+        <!-- Exported for scoped apps' update dialogs; entry needs a
+             single-use grant token and revalidates the verified release. -->
+        <activity
+            android:name=".update.UpdateInstallActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name=".update.UpdateInstallStatusReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"

@@ -3,7 +3,6 @@ package com.umbra.hooks.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import com.umbra.hooks.update.AppUpdate
 import com.umbra.hooks.update.UpdateRepository
 import kotlinx.coroutines.Job
@@ -46,16 +45,13 @@ class MainViewModel : ViewModel() {
     private var logRevision = 0L
     private var scopeJob: Job? = null
     private var updateJob: Job? = null
-    private var nextUpdateCheckAt = 0L
 
-    // Called only by the module's own Activity. No polling or network work in
-    // hooked processes. Throttle repeat resumes and retry failures quietly.
+    // Every resume is a real check; only an already-running check is shared.
+    // Failure throttling lives in UpdateRepository.
     fun checkForUpdate(context: Context) {
-        if (updateJob?.isActive == true || SystemClock.elapsedRealtime() < nextUpdateCheckAt) return
+        if (updateJob?.isActive == true) return
         updateJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { UpdateRepository.check(context.applicationContext) }.getOrNull() }
-            nextUpdateCheckAt = SystemClock.elapsedRealtime() +
-                if (result == null) 60_000L else 6 * 60 * 60 * 1000L
             if (result != null) _uiState.update { it.copy(availableUpdate = result.update) }
         }
     }

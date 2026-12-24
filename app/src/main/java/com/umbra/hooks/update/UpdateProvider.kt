@@ -11,8 +11,6 @@ import android.os.Bundle
 class UpdateProvider : ContentProvider() {
     companion object {
         internal val URI = Uri.parse("content://com.umbra.hooks.updates")
-        // No keyboard or checkout interruptions during updates.
-        internal val TARGETS = setOf("org.picquantmedia.grafika")
     }
 
     override fun onCreate() = true
@@ -25,7 +23,7 @@ class UpdateProvider : ContentProvider() {
         } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
             throw SecurityException("Unsupported update client")
         }
-        if (caller !in TARGETS || callerUid != Binder.getCallingUid())
+        if (callerUid != Binder.getCallingUid() || !UpdateTargets.isEligibleCaller(ctx, caller))
             throw SecurityException("Unsupported update client")
         val identity = Binder.clearCallingIdentity()
         try {

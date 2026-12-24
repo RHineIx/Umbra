@@ -22,6 +22,23 @@ class UpdateRulesTest {
         assertEquals("https://github.com/RHineIx/Umbra/releases/tag/v3.8.3", result?.url)
     }
 
+    @Test fun changelogComparesInstalledToNewRelease() {
+        val update = AppUpdate("v4.4.0")
+        assertEquals("https://github.com/RHineIx/Umbra/compare/v4.3.0...v4.4.0",
+            UpdateRules.changelogUrl("4.3.0", update))
+        assertEquals("https://github.com/RHineIx/Umbra/compare/v4.3.0...v4.4.0",
+            UpdateRules.changelogUrl("v4.3.0", update))
+    }
+
+    @Test fun changelogFallsBackToReleasePage() {
+        val update = AppUpdate("v4.4.0")
+        for (current in listOf("Unknown", "4.4.0", "4.5.0", "4.3.0-rc.1", "4.03.0", "4.3", "")) {
+            assertEquals(update.url, UpdateRules.changelogUrl(current, update))
+        }
+        assertEquals("https://github.com/RHineIx/Umbra/releases/tag/v4.4.0-rc.1",
+            UpdateRules.changelogUrl("4.3.0", AppUpdate("v4.4.0-rc.1")))
+    }
+
     @Test fun numericVersionOrdering() {
         assertNotNull(UpdateRules.available("3.9.9", "v3.10.0", false, false))
         assertNotNull(UpdateRules.available("3.8.9", "v3.8.10", false, false))
@@ -48,5 +65,13 @@ class UpdateRulesTest {
             assertNull(UpdateRules.available("3.8.2", tag, false, false))
         }
         assertNull(UpdateRules.available("Unknown", "v3.8.3", false, false))
+    }
+
+    @Test fun downloadProgressPercent() {
+        assertEquals(0, UpdateRules.progressPercent(0, 100))
+        assertEquals(42, UpdateRules.progressPercent(42, 100))
+        assertEquals(100, UpdateRules.progressPercent(150, 100))
+        assertNull(UpdateRules.progressPercent(10, 0))
+        assertNull(UpdateRules.progressPercent(10, -1))
     }
 }
